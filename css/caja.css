@@ -626,3 +626,6 @@ body.caja.consel{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 @media (max-width:560px){.kgtab{font-size:.72rem}.kgtab>div{grid-template-columns:1.1fr 1fr 1fr 1fr;gap:4px}.kgtab small{display:block}}
 .kgl.kgcur{stroke-dasharray:5 5;opacity:.7}
 .kgleg .kcur{background:none;border-top:2px dashed var(--ink-2);height:0}
+/* Inversión: total con desglose socios / otras personas */
+.saldo.itot.conp{flex-wrap:wrap;row-gap:2px}
+.saldo.itot.conp .c{flex-basis:100%;order:3;color:#ffffffcc}
