@@ -1832,6 +1832,17 @@
           <label>Título<input class="inp" name="titulo" maxlength="40" value="${esc((S.stickers || {}).titulo || "Stickers de Mochito")}"></label>
           <label>Texto<input class="inp" name="texto" maxlength="140" value="${esc((S.stickers || {}).texto || "Llevate a Mochito a tus chats. Son gratis.")}"></label>
           <button class="btn solid">Guardar stickers</button></form>
+        ${(() => { const I = { ...INAUG_DEF, ...(S.inauguracion || {}) }, its = I.items || []; return `<form class="pcard" data-set="inauguracion"><b>Inauguración del local</b>
+          <span class="hintp">Banner arriba de la portada. Se apaga solo al terminar el día del evento (o en “Mostrar hasta”, si lo cargás). Poné solo lo que está confirmado.</span>
+          <label class="chk"><input type="checkbox" name="activo" ${I.activo !== false ? "checked" : ""}> Mostrar el banner en la web</label>
+          <label>Título<input class="inp" name="titulo" maxlength="50" value="${esc(I.titulo || "")}"></label>
+          <div class="row2"><label>Día y hora (Argentina)<input class="inp" name="cuando" type="datetime-local" value="${aAR(I.cuando)}"></label>
+            <label>Mostrar hasta (opcional)<input class="inp" name="hasta" type="datetime-local" value="${aAR(I.hasta)}"></label></div>
+          <label>Dirección<input class="inp" name="direccion" maxlength="120" value="${esc(I.direccion || "")}" placeholder="Ej: San Luis 1834, Mar del Plata"></label>
+          <label>Texto (opcional)<input class="inp" name="texto" maxlength="160" value="${esc(I.texto || "")}"></label>
+          <span class="hintp">Lo que va a haber (hasta 6). El detalle es opcional.</span>
+          ${[0, 1, 2, 3, 4, 5].map((k) => `<div class="row2"><input class="inp" name="it${k}" maxlength="40" value="${esc((its[k] || {}).t || "")}" placeholder="Ej: Premios especiales" aria-label="Qué hay ${k + 1}"><input class="inp" name="id${k}" maxlength="60" value="${esc((its[k] || {}).d || "")}" placeholder="Detalle (opcional)" aria-label="Detalle ${k + 1}"></div>`).join("")}
+          <button class="btn solid">Guardar inauguración</button></form>`; })()}
         <form class="pcard" data-set="ubicacion"><b>Ubicación (mapa en la web)</b>
           <span class="hintp">El mapa es público. Si retiran en tu casa, poné solo una esquina o la zona (ej: “Güemes y Alberti, Mar del Plata”) y pasá la dirección exacta por WhatsApp.</span>
           <label class="chk"><input type="checkbox" name="activo" ${(S.ubicacion || {}).activo ? "checked" : ""}> Mostrar el mapa</label>
@@ -1934,6 +1945,11 @@
   const MQ_SIM = [["Mochito", "img/mochito-cup.png"], ["Mochi frutilla", "img/mochi-frutilla.webp"], ["Mochi oreo", "img/mochi-oreo.webp"], ["Dirty caramel", "img/dirty-caramel.webp"], ["Strawberry matcha", "img/dirty-strawberry.webp"], ["Estrella", ""]];
   const MQ_PREM = [["gift", "5 especiales", "Gift card $10.000", 0.1, "monto", 10000], ["mochi", "5 iguales", "Mochi gratis", 0.5, "mochi", 0], ["off", "4 iguales", "10% off", 2, "porcentaje", 10], ["extra", "3 iguales", "", 0, "porcentaje", 0]];
   const MQ_TIPO = [["monto", "Descuento en $"], ["porcentaje", "Descuento en %"], ["mochi", "Un mochi gratis"]];
+  // Inauguración: mismos datos por defecto que js/site.js (INAUG_DEF)
+  const INAUG_DEF = { activo: true, titulo: "Setto abre sus puertas", cuando: "2026-12-13T17:00:00-03:00", direccion: "San Luis 1834, Mar del Plata", texto: "",
+    items: [{ t: "Sorteo de membresías", d: "1 Set por semana, durante 4 semanas" }, { t: "Premios especiales", d: "" }, { t: "Degustación", d: "De mochis y lattes" }, { t: "Música", d: "" }] };
+  // ISO → "AAAA-MM-DDTHH:MM" en hora de Argentina (para los datetime-local)
+  const aAR = (iso) => { const d = new Date(iso || ""); return isNaN(d) ? "" : new Date(d.getTime() - 3 * 36e5).toISOString().slice(0, 16); };
   const AJ_SEC = [
     { k: "contacto", g: "Pedidos", t: "Contacto", d: "El WhatsApp que recibe los pedidos, Instagram y tu link de links.", s: (S) => pretty(S.whatsapp) || "Sin WhatsApp" },
     { k: "retiro", g: "Pedidos", t: "Horarios de retiro", d: "Qué días y en qué franjas pueden elegir retirar.", s: (S) => { const r = S.retiro || {}, off = r.apagadas || []; return (r.dias || []).length ? `${r.dias.length} días · ${(r.rangos || []).filter((x) => !off.includes(x.join("-"))).map((x) => x.join("–")).join(", ") || "sin franjas activas"}${off.length ? ` · ${off.length} apagada${off.length > 1 ? "s" : ""}` : ""}${(r.cupoTurno ?? 3) > 0 ? ` · tope ${r.cupoTurno ?? 3} por turno` : ""}` : "Sin días"; } },
@@ -1951,6 +1967,7 @@
     { k: "ventajas", g: "Web", t: "Pedir acá te conviene", d: "Los motivos para pedir por la web.", s: (S) => ((S.ventajas || {}).activo !== false ? `${((S.ventajas || {}).items || []).length} motivos` : "Oculto") },
     { k: "faq", g: "Web", t: "Preguntas frecuentes", d: "Las preguntas del final de la web.", s: (S) => `${(((S.faq || {}).items) || FAQ_DEF).length} preguntas` },
     { k: "apps", g: "Web", t: "Apps de delivery", d: "Links y logos de PedidosYa, Rappi y Uber Eats.", s: (S) => `${(S.apps || []).length} apps` },
+    { k: "inauguracion", g: "Web", t: "Inauguración", d: "El banner del evento de apertura del local.", s: (S) => { const I = { ...INAUG_DEF, ...(S.inauguracion || {}) }; return I.activo === false ? "Oculto" : "Visible hasta el evento"; } },
     { k: "ubicacion", g: "Web", t: "Ubicación", d: "El mapa público de la web.", s: (S) => ((S.ubicacion || {}).activo ? "Visible" : "Oculto") },
     { k: "stickers", g: "Web", t: "Stickers de WhatsApp", d: "El link al pack de Mochito.", s: (S) => ((S.stickers || {}).activo ? "Visibles" : "Ocultos") },
     { k: "tema", g: "Web", t: "Decoración de temporada", d: "Colores y detalles de temporada, por ejemplo Halloween.", s: (S) => ((S.tema || {}).nombre ? (S.tema || {}).nombre : "Ninguna") },
@@ -2073,6 +2090,12 @@
         if (link && !/^https:\/\/([a-z0-9-]+\.)*sticker\.ly\//i.test(link)) throw new Error("Pegá el link que te da Sticker.ly (empieza con https://sticker.ly/)");
         if (f.activo && !link) throw new Error("Para mostrar los stickers falta el link del pack");
         await API.saveSetting("stickers", { activo: !!f.activo, link, titulo: (f.titulo || "").trim() || "Stickers de Mochito", texto: (f.texto || "").trim() });
+      }
+      if (k === "inauguracion") {
+        const deAR = (v) => (v ? `${v}:00-03:00` : "");
+        if (f.activo && !f.cuando) throw new Error("Falta el día y la hora");
+        await API.saveSetting("inauguracion", { activo: !!f.activo, titulo: (f.titulo || "").trim() || INAUG_DEF.titulo, cuando: deAR(f.cuando), hasta: deAR(f.hasta), direccion: (f.direccion || "").trim(), texto: (f.texto || "").trim(),
+          items: [0, 1, 2, 3, 4, 5].map((i) => ({ t: (f["it" + i] || "").trim(), d: (f["id" + i] || "").trim() })).filter((x) => x.t) });
       }
       if (k === "ubicacion") await API.saveSetting("ubicacion", { activo: !!f.activo, mapa: (f.mapa || "").trim(), titulo: (f.titulo || "").trim() || "Dónde estamos", texto: (f.texto || "").trim(), zoom: +f.zoom || 15, captura: (f.captura || "").trim() });
       if (k === "tema") await API.saveSetting("tema", { nombre: f.nombre || "" });
