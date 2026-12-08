@@ -779,7 +779,15 @@
     }
     campVars(f);
   }
+  // botón de respuesta rápida de la plantilla (no el de baja): en las campañas se le puede poner una respuesta automática (migración 076)
+  const botonResp = (t) => ((t && t.botones) || []).find((b) => b.tipo === "QUICK_REPLY" && !/^no quiero m[aá]s/i.test(b.texto || ""));
+  function campResp(f) {
+    const box = f.querySelector("[data-respbox]"); if (!box) return;
+    const b = botonResp(P.tpls && tplDe((f.elements.plantilla || {}).value));
+    box.hidden = !b && !f.elements.respuesta_auto.value; if (b) box.querySelector("[data-resplbl]").textContent = `Respuesta automática cuando tocan "${b.texto}" (opcional)`;
+  }
   function campVars(f) {
+    campResp(f);
     const t = P.tpls && tplDe((f.elements.plantilla || {}).value), box = f.querySelector("[data-varsbox]");
     if (!t && P.tpls && f.dataset.edit) { // la plantilla no está en Meta (todavía): las variables se editan a mano
       box.innerHTML = `<label>Variables del texto, una por línea, en orden ({nombre} = nombre del cliente)<textarea class="inp" name="variables" rows="3">${esc((f._vars || []).join("\n"))}</textarea></label>`; return; }
@@ -1141,7 +1149,9 @@
               <p class="cdato" data-cquien></p></fieldset>
             <fieldset class="cpaso"><legend><i>2</i> ¿Qué mensaje?</legend>
               <div data-tplbox><span class="muted">Cargando plantillas…</span></div>
-              <div data-varsbox class="varsbox"></div></fieldset>
+              <div data-varsbox class="varsbox"></div>
+              <label data-respbox hidden><span data-resplbl>Respuesta automática</span><textarea class="inp" name="respuesta_auto" rows="2" maxlength="1000" placeholder="¡Listo, te anotamos! Nos vemos el domingo 13 a las 17 hs 🤍"></textarea>
+                <span class="hintp">Le llega una sola vez a quien toca el botón, y es gratis. Si lo dejás vacío, no le contesta nada (igual se cuenta).</span></label></fieldset>
             <fieldset class="cpaso"><legend><i>3</i> ¿Le sumás un descuento? <small>opcional</small></legend>
               <div data-promobox class="varsbox"></div></fieldset>
             <fieldset class="cpaso"><legend><i>4</i> Revisá y guardá</legend>
@@ -1223,6 +1233,8 @@
     });
     const cf = $("#campForm");
     enganchar(cf, async (v) => { const datos = { nombre: v.d.nombre.trim(), segmento: v.d.segmento, plantilla: v.plantilla, idioma: v.idioma, variables: v.variables, ...v.promo };
+      const resp = (v.d.respuesta_auto || "").trim(); // sin la migración 076 la columna no existe: solo se manda si se usa
+      if (resp || cf.dataset.resp) datos.respuesta_auto = resp || null;
       if (cf.dataset.edit) { await API.updateCampaign(cf.dataset.edit, { promo_id: null, ...datos }); toast("Cambios guardados"); }
       else { await API.createCampaign(datos); toast("Borrador guardado"); }
       cargarCampanas(); });
@@ -1392,16 +1404,22 @@
     if (f.elements.variables) f.elements.variables.value = (c.variables || []).join("\n");
     f.querySelectorAll("[data-cvar]").forEach((x) => { x.value = (c.variables || [])[+x.dataset.cvar] ?? ""; }); campPrev(f);
     if (f.elements.promo_id) f.elements.promo_id.value = c.promo_id || "";
+    f.elements.respuesta_auto.value = c.respuesta_auto || ""; if (c.respuesta_auto) f.dataset.resp = "1"; else delete f.dataset.resp; campResp(f);
     f.closest(".sec").querySelector("h2").textContent = `Editar mensaje: ${c.nombre}`;
     f.querySelector("[type=submit]").textContent = "Guardar cambios"; f.querySelector("[data-cancelar]").hidden = false;
     campResumen(f); f.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   function campEditarFin(f) {
     if (!f.dataset.edit) return;
-    delete f.dataset.edit; f._vars = null;
+    delete f.dataset.edit; delete f.dataset.resp; f._vars = null;
     f.closest(".sec").querySelector("h2").textContent = "Nuevo mensaje a un grupo";
     f.querySelector("[type=submit]").textContent = "Guardar borrador"; f.querySelector("[data-cancelar]").hidden = true;
     campPlantillaCampo(f); promoCampo(f);
+  }
+  // cuántas personas tocaron cada botón de respuesta de la campaña (sin contar bajas)
+  function campToques(c) {
+    const r = ((P.campResp || {})[c.id]) || {}, k = Object.keys(r); if (!k.length) return "";
+    return `<p class="num">✅ ${k.map((x) => `${r[x].size} ${r[x].size === 1 ? "tocó" : "tocaron"} "${esc(x)}"`).join(" · ")}</p>`;
   }
   function pintarCampanas() {
     const l = P.camps || [];
@@ -1410,6 +1428,8 @@
         <p class="cdest">📱 ${destinoTxt(c, "camp")}<br>✉️ <b>${esc(c.plantilla)}</b>${(c.variables || []).length ? ` <span class="muted">· ${c.variables.map(esc).join(" / ")}</span>` : ""}</p>
         ${c.estado === "borrador" ? (() => { const [, cls, det] = estadoDe(c, "camp"); return `<p class="cfalta${cls === "cancelado" ? " mal" : ""}">${det}</p>`; })() : ""}
         ${c.promo_id ? `<p class="hintp">🏷️ Código: <b>${esc(promoNom(c.promo_id))}</b> · ${promoNums(((P.presu || {}).campana || {})[c.id])}</p>` : ""}
+        ${c.respuesta_auto ? `<p class="hintp">💬 Si tocan "${esc((botonResp(tplDe(c.plantilla)) || {}).texto || "el botón")}": ${esc(c.respuesta_auto)}</p>` : ""}
+        ${campToques(c)}
         ${tplDe(c.plantilla) ? `<details class="tplver"><summary>Así le llega</summary>${TP.burbuja(tplDe(c.plantilla), c.variables)}</details>` : ""}
         ${c.estado === "borrador" ? `<div class="row2"><label>Probar con un número<input class="inp" data-prueba inputmode="tel" placeholder="223 347-1277"></label></div>
           <div class="acts"><button class="btn" data-cprobar>Mandar prueba</button><button class="btn solid wa" data-cenviar>Mandar a ${(P.segs && P.segs[c.segmento] || {}).whatsapp || 0}</button><button class="btn" data-ceditar>Editar</button><button class="linkbtn warn" data-cborrar>Borrar</button></div>`
@@ -1424,7 +1444,13 @@
     } catch (e) { $("#segList").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
     campResumen($("#campForm")); campResumen($("#autoForm"));
     try {
-      P.camps = await API.listCampaigns(); pintarCampanas();
+      P.camps = await API.listCampaigns();
+      try { // toques de botones (migración 076); si falla, la lista sale igual
+        const ids = P.camps.filter((c) => c.estado !== "borrador").map((c) => c.id), r = {};
+        (await API.respuestasCampanas(ids)).filter((m) => m.estado === "recibido").forEach((m) => { ((r[m.campaign_id] ||= {})[m.texto] ||= new Set()).add(m.phone); });
+        P.campResp = r;
+      } catch { P.campResp = {}; }
+      pintarCampanas();
     } catch (e) { $("#campList").innerHTML = `<p class="err">${esc(e.message)}</p>`; P.camps = P.camps || []; pintarInicio(); }
     try {
       const a = await API.crmActividad();

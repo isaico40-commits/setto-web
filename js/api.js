@@ -569,6 +569,7 @@
       db.templates = [{ nombre: p.nombre, idioma: p.idioma || "es_AR", estado: "PENDING", categoria: "MARKETING", motivo: null, ...window.SettoPlantillas.desdeEditor(p) }, ...l]; dbSave(db); return { ok: true, estado: "PENDING" }; },
     async syncAudiencias() { throw new Error("En modo demo no hay conexión con Meta"); },
     async crmActividad() { return { mensajes: [], sync: [] }; },
+    async respuestasCampanas() { return []; },
     async consentimientos(phone) { const ph = normPhone(phone); return (dbLoad().consents || []).filter((x) => x.phone === ph); },
     async marcarContacto(code, phone) { const db = dbLoad(), ph = normPhone(phone), o = db.orders.find((x) => x.code === code && x.phone === ph && x.status === "pendiente"); if (o && !o.contacto_at) { o.contacto_at = new Date().toISOString(); dbSave(db); } },
     onTrack(tracks, cb) { if (this._trk) return; this._trk = 1; window.addEventListener("storage", (e) => { if (e.key === KEY) cb(); }); },
@@ -870,6 +871,12 @@
     async waGasto(atras) { return fn("whatsapp-plantillas", { accion: "gasto", atras: atras || 0 }); },
     async testAutomation(id, prueba) { return fn("whatsapp-automaticas", { automation_id: id, prueba: normPhone(prueba) || prueba }); },
     async syncAudiencias() { return fn("meta-audiencias", {}); },
+    // toques de botones de campañas (migración 076): el webhook los guarda con el campaign_id
+    async respuestasCampanas(ids) {
+      if (!ids.length) return [];
+      const { data, error } = await sb.from("message_logs").select("campaign_id,phone,texto,estado").eq("direccion", "entrante").in("campaign_id", ids).limit(5000);
+      fail(error); return data || [];
+    },
     async crmActividad() {
       const [m, s] = await Promise.all([sb.from("message_logs").select("*").eq("direccion", "entrante").order("created_at", { ascending: false }).limit(15),
         sb.from("marketing_sync_logs").select("*").order("created_at", { ascending: false }).limit(10)]);
