@@ -382,11 +382,11 @@
      Banner arriba de la portada. Sin nada cargado en el panel usa los datos de abajo.
      Se apaga solo al terminar el día del evento (o en "hasta", si se cargó). */
   const INAUG_DEF = {
-    activo: true, titulo: "Setto abre sus puertas", cuando: "2026-12-13T17:00:00-03:00", direccion: "San Luis 1834, Mar del Plata", texto: "",
+    activo: true, titulo: "Setto abre sus puertas", cuando: "2026-12-13T17:00:00-03:00", direccion: "San Luis 1834, Mar del Plata", texto: "Sorteamos membresías: 1 Set por semana durante 4 semanas.",
     items: [
-      { t: "Sorteo de membresías", d: "1 Set por semana, durante 4 semanas" },
+      { t: "Sorteo de membresías", d: "" },
       { t: "Premios especiales", d: "" },
-      { t: "Degustación", d: "De mochis y lattes" },
+      { t: "Degustación de mochis y lattes", d: "" },
       { t: "Música", d: "" },
     ],
   };

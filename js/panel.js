@@ -1946,8 +1946,8 @@
   const MQ_PREM = [["gift", "5 especiales", "Gift card $10.000", 0.1, "monto", 10000], ["mochi", "5 iguales", "Mochi gratis", 0.5, "mochi", 0], ["off", "4 iguales", "10% off", 2, "porcentaje", 10], ["extra", "3 iguales", "", 0, "porcentaje", 0]];
   const MQ_TIPO = [["monto", "Descuento en $"], ["porcentaje", "Descuento en %"], ["mochi", "Un mochi gratis"]];
   // Inauguración: mismos datos por defecto que js/site.js (INAUG_DEF)
-  const INAUG_DEF = { activo: true, titulo: "Setto abre sus puertas", cuando: "2026-12-13T17:00:00-03:00", direccion: "San Luis 1834, Mar del Plata", texto: "",
-    items: [{ t: "Sorteo de membresías", d: "1 Set por semana, durante 4 semanas" }, { t: "Premios especiales", d: "" }, { t: "Degustación", d: "De mochis y lattes" }, { t: "Música", d: "" }] };
+  const INAUG_DEF = { activo: true, titulo: "Setto abre sus puertas", cuando: "2026-12-13T17:00:00-03:00", direccion: "San Luis 1834, Mar del Plata", texto: "Sorteamos membresías: 1 Set por semana durante 4 semanas.",
+    items: [{ t: "Sorteo de membresías", d: "" }, { t: "Premios especiales", d: "" }, { t: "Degustación de mochis y lattes", d: "" }, { t: "Música", d: "" }] };
   // ISO → "AAAA-MM-DDTHH:MM" en hora de Argentina (para los datetime-local)
   const aAR = (iso) => { const d = new Date(iso || ""); return isNaN(d) ? "" : new Date(d.getTime() - 3 * 36e5).toISOString().slice(0, 16); };
   const AJ_SEC = [
