@@ -4,6 +4,8 @@
 //   - Guarda respuestas y estados en message_logs. Si el chat vino de un anuncio de Meta, guarda de cuál (migración 050).
 //   - Si el mensaje es un pedido de la web ("Te paso mi pedido STT-1234…"), le responde el aviso de "Recibido".
 //     Lo busca por el link de seguimiento: si tipeó mal su número en la web, guarda en orders.wa_phone el número real.
+//   - Botón de respuesta rápida de una campaña (ej. "Confirmo asistencia", migración 076): guarda el toque con el campaign_id
+//     y, si la campaña tiene respuesta_auto, le contesta una sola vez (gratis: va dentro de las 24 h).
 //   - "BAJA" (o "stop", "no quiero recibir…", o los botones "No quiero más novedades" / "No quiero más avisos" de las plantillas) revoca el permiso de WhatsApp y saca de los avisos de drops; "ALTA" lo vuelve a dar. Responde confirmando.
 import { env, sb, VERSION } from "../_shared/supa.ts";
 import { firmaValida, leerWebhook, intencion, codigoPedido, trackPedido } from "../_shared/crm.ts";
@@ -33,9 +35,21 @@ Deno.serve(async (req) => {
     const i = intencion(m.texto);
     const { data: norm } = await sb.rpc("norm_phone", { p: m.phone }); // mismo formato que pedidos y permisos
     m.phone = norm || m.phone;
-    const fila = { phone: m.phone, direccion: "entrante", wamid: m.wamid, estado: i === "baja" ? "baja" : i === "alta" ? "alta" : "recibido", texto: m.texto };
+    // tocó un botón de una campaña: de cuál vino (por el mensaje al que responde) y si ya lo había tocado antes
+    let camp: { id: string; respuesta_auto: string | null } | null = null, yaToco = false;
+    if (m.boton && m.contexto && !i) {
+      const { data: s } = await sb.from("message_logs").select("campaign_id").eq("wamid", m.contexto).eq("direccion", "saliente").not("campaign_id", "is", null).limit(1).maybeSingle();
+      if (s?.campaign_id) {
+        const { data: c, error: ec } = await sb.from("marketing_campaigns").select("id,respuesta_auto").eq("id", s.campaign_id).maybeSingle();
+        camp = c ?? (ec ? { id: s.campaign_id, respuesta_auto: null } : null); // sin la migración 076 igual se cuenta el toque
+        if (camp) yaToco = !!(await sb.from("message_logs").select("id").eq("campaign_id", camp.id).eq("direccion", "entrante").eq("phone", m.phone).eq("texto", m.texto).limit(1).maybeSingle()).data;
+      }
+    }
+    const fila = { phone: m.phone, direccion: "entrante", wamid: m.wamid, estado: i === "baja" ? "baja" : i === "alta" ? "alta" : "recibido", texto: m.texto, ...(camp ? { campaign_id: camp.id } : {}) };
     const { error: errAd } = await sb.from("message_logs").insert(m.anuncio ? { ...fila, ...m.anuncio } : fila);
     if (errAd && m.anuncio) await sb.from("message_logs").insert(fila); // sin la migración 050 igual se guarda el mensaje
+    if (camp?.respuesta_auto && !yaToco) { await responder(m.wa, camp.respuesta_auto); continue; }
+    if (camp) continue; // un botón de campaña no es un pedido
     const cod = !i && codigoPedido(m.texto), tr = !i && trackPedido(m.texto);
     let o: { id: string; phone: string; wa_phone: string | null } | null = null;
     if (tr) o = (await sb.from("orders").select("id,phone,wa_phone").eq("track", tr).eq("status", "pendiente").maybeSingle()).data;
