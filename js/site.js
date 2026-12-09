@@ -378,6 +378,55 @@
     sec.addEventListener("focusout", (e) => { if (!sec.contains(e.relatedTarget)) { heroQuieto &= ~2; heroAuto(); } });
   })();
 
+  /* ---------- Inauguración del local (Panel → Ajustes → Inauguración) ----------
+     Banner arriba de la portada. Sin nada cargado en el panel usa los datos de abajo.
+     Se apaga solo al terminar el día del evento (o en "hasta", si se cargó). */
+  const INAUG_DEF = {
+    activo: true, titulo: "Setto abre sus puertas", cuando: "2026-12-13T17:00:00-03:00", direccion: "San Luis 1834, Mar del Plata", texto: "Sorteamos membresías: 1 Set por semana durante 4 semanas.",
+    items: [
+      { t: "Sorteo de membresías", d: "" },
+      { t: "Premios especiales", d: "" },
+      { t: "Degustación de mochis y lattes", d: "" },
+      { t: "Música", d: "" },
+    ],
+  };
+  const I_IC = [
+    '<rect x="3.5" y="9" width="17" height="11.5" rx="2"/><path d="M2.5 9h19M12 9v11.5M12 9c-1.6-3.6-6-4.4-6-1.6C6 9 9 9 12 9zm0 0c1.6-3.6 6-4.4 6-1.6C18 9 15 9 12 9z"/>',
+    '<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/>',
+    '<path d="M5 9h12v5a6 6 0 0 1-12 0z"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3.5c-.8 1 .8 2-.1 3M11.5 3.5c-.8 1 .8 2-.1 3"/>',
+    '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  ];
+  const horaAR = (d) => new Date(d.getTime() - 3 * 36e5); // hora de Argentina (UTC−3, sin horario de verano)
+  function inaugFin(i, ev) {
+    const h = new Date(i.hasta || ""); if (!isNaN(h)) return h;
+    const a = horaAR(ev); return new Date(Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate() + 1, 3)); // 00:00 del día siguiente en Argentina
+  }
+  function inaugFalta(ev, now) {
+    const dia = (d) => { const a = horaAR(d); return Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate()); };
+    const n = Math.round((dia(ev) - dia(now)) / 864e5);
+    return n <= 0 ? (now >= ev ? "Es ahora" : "Es hoy") : n === 1 ? "Es mañana" : `Faltan ${n} días`;
+  }
+  const DIAS_AR = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+  let inaugT = null;
+  function renderInaug() {
+    const sec = $("#inaug"); if (!sec) return;
+    const i = { ...INAUG_DEF, ...(S.inauguracion || {}) }, ev = new Date(i.cuando), now = new Date();
+    clearTimeout(inaugT);
+    sec.hidden = !(i.activo !== false && !isNaN(ev) && now < inaugFin(i, ev));
+    if (sec.hidden) return;
+    const a = horaAR(ev), z = (n) => String(n).padStart(2, "0"), hs = a.getUTCMinutes() ? `${a.getUTCHours()}:${z(a.getUTCMinutes())}` : a.getUTCHours();
+    $("#inaugChip").textContent = `Inauguración · ${inaugFalta(ev, now)}`;
+    $("#t-inaug").textContent = i.titulo || INAUG_DEF.titulo;
+    $("#inaugCuando").innerHTML = `<b>${DIAS_AR[a.getUTCDay()]} ${a.getUTCDate()}/${a.getUTCMonth() + 1} · ${hs} hs</b>${i.direccion ? `<span>${esc(i.direccion)}</span>` : ""}`;
+    $("#inaugTxt").textContent = i.texto || ""; $("#inaugTxt").hidden = !i.texto;
+    const m = $("#inaugMapa"); m.hidden = !i.direccion; if (i.direccion) m.href = mapsUrl(i.direccion);
+    const items = (i.items || []).filter((x) => x && x.t);
+    $("#inaugList").hidden = !items.length;
+    $("#inaugList").innerHTML = items.map((x, k) => `<li><span class="vic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I_IC[k % I_IC.length]}</svg></span><span class="itx"><b>${esc(x.t)}</b>${x.d ? `<small>${esc(x.d)}</small>` : ""}</span></li>`).join("");
+    // se actualiza sola (el "Faltan X días" y el apagado al terminar) si la web queda abierta
+    inaugT = setTimeout(renderInaug, Math.min(36e5, Math.max(6e4, inaugFin(i, ev) - now)));
+  }
+
   /* ---------- Ubicación (Panel → Ajustes → Ubicación) ---------- */
   function renderUbicacion() {
     const u = S.ubicacion || {}, sec = $("#ubicacion"); if (!sec) return;
@@ -2221,7 +2270,7 @@
   let pintado = false;
   function pintar(settings, products) {
     S = settings; adapt(products); syncCart();
-    renderTema(); renderHero(); renderUbicacion(); renderStickers(); renderFaq(); renderAbierto(); renderGift(); renderGiftHome(); renderApps(); renderConviene(); renderEspecial(); renderSets(); renderCarta(); heroPrecio(); renderClubInfo(); renderMaquinita(); renderFooter(); renderBadge();
+    renderTema(); renderInaug(); renderHero(); renderUbicacion(); renderStickers(); renderFaq(); renderAbierto(); renderGift(); renderGiftHome(); renderApps(); renderConviene(); renderEspecial(); renderSets(); renderCarta(); heroPrecio(); renderClubInfo(); renderMaquinita(); renderFooter(); renderBadge();
     abrirProductoDelLink();
     if (pintado) return;
     pintado = true;
