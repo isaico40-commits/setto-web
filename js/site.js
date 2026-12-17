@@ -265,7 +265,7 @@
   /* ---------- render ---------- */
   /* ---------- hero con slides (se edita en Panel → Ajustes) ---------- */
   const HERO_DEF = [
-    { img: "img/set-sakura.webp", titulo: "Asian Inspired Home Cafe", texto: "Dirty lattes y mochis en Mar del Plata.", ajuste: "recorte" },
+    { img: "img/set-sakura.webp", titulo: "Asian Inspired Cafe", texto: "Dirty lattes y mochis en Mar del Plata.", ajuste: "recorte" },
     { img: "img/set-yoru.webp", titulo: "Un set distinto cada día", texto: "Una bebida y un mochi que van juntos.", ajuste: "recorte" },
     { img: "img/mochi-sakura.webp", titulo: "Mochis rellenos", texto: "Masa suave por fuera, crema por dentro.", ajuste: "recorte" },
   ];
@@ -290,12 +290,12 @@
       if (x.tipo === "media") {
         const vid = MOB ? x.video_m || x.video : x.video || x.video_m, poster = MOB ? x.img_m || x.img : x.img || x.img_m, alt = esc(x.alt || "Setto");
         const media = vid ? `<video muted loop playsinline preload="${i ? "none" : "metadata"}" ${poster ? `poster="${esc(IMG(poster, W))}"` : ""} data-src="${esc(vid)}" aria-label="${alt}"></video>` : pic(x, i, alt);
-        return `<article class="hcard media${cl}" aria-roledescription="slide" aria-label="${i + 1} de ${HS.length}" data-hi="${i}">${h1 ? `<h1 class="sr-only">${esc(x.alt || "Setto · Asian Inspired Home Cafe en Mar del Plata")}</h1>` : ""}<div class="hmedia">${media}</div>${cta(x) ? `<div class="h2txt">${cta(x)}</div>` : ""}</article>`;
+        return `<article class="hcard media${cl}" aria-roledescription="slide" aria-label="${i + 1} de ${HS.length}" data-hi="${i}">${h1 ? `<h1 class="sr-only">${esc(x.alt || "Setto · Asian Inspired Cafe en Mar del Plata")}</h1>` : ""}<div class="hmedia">${media}</div>${cta(x) ? `<div class="h2txt">${cta(x)}</div>` : ""}</article>`;
       }
       // sin título ni texto (se borran desde el panel) la foto ocupa toda la slide y queda solo el botón
       const foto = x.ajuste === "foto", T = h1 ? "h1" : "h2", tit = (x.titulo || "").trim(), txt = (x.texto || "").trim();
       return `<article class="hcard ${foto ? "foto" : "recorte"}${tit || txt ? "" : " limpia"}${cl}" aria-roledescription="slide" aria-label="${i + 1} de ${HS.length}" data-hi="${i}">
-        ${!tit && h1 ? `<h1 class="sr-only">${esc(x.alt || "Setto · Asian Inspired Home Cafe en Mar del Plata")}</h1>` : ""}
+        ${!tit && h1 ? `<h1 class="sr-only">${esc(x.alt || "Setto · Asian Inspired Cafe en Mar del Plata")}</h1>` : ""}
         <div class="hmedia">${pic(x, i, esc(x.alt || tit || "Setto"), ` style="object-position:center ${esc({ arriba: "top", abajo: "bottom" }[x.pos] || "center")}"`)}</div>
         <div class="h2txt">
           ${tit ? `<${T} class="ht">${esc(tit)}</${T}>` : ""}
@@ -384,7 +384,7 @@
     const q = (u.mapa || "").trim(); sec.hidden = !(u.activo && q);
     document.querySelectorAll("[data-navubi]").forEach((a) => (a.hidden = sec.hidden)); // link del menú: solo si la sección se ve
     if (sec.hidden) return;
-    $("#t-ubi").textContent = u.titulo || "Dónde estamos";
+    $("#t-ubi").textContent = u.titulo || "Nuestro local";
     $("#ubiTexto").textContent = u.texto || ""; $("#ubiTexto").hidden = !u.texto;
     const href = mapsUrl(q), map = $("#ubiMap"), link = $("#ubiMapLink"), cap = (u.captura || "").trim();
     $("#ubiLink").href = href; link.href = href;
@@ -1274,7 +1274,7 @@
     $("#footHours").textContent = HORARIO ? (dias ? dias + ", d" : "D") + HORARIO.slice(1) : "";
     // Dónde: si la Ubicación está prendida, la dirección; si no, por WhatsApp
     const u = S.ubicacion || {}, q = (u.mapa || "").trim(), fd = $("#footDonde");
-    if (fd) fd.innerHTML = u.activo && q ? `Retiro en ${esc(q.replace(/,.*$/, ""))} · <a href="/#ubicacion">Ver mapa</a>. Envíos: el costo te lo pasamos por WhatsApp.` : "Dirección de retiro y costo de envío, por WhatsApp.";
+    if (fd) fd.innerHTML = u.activo && q ? `Local en ${esc(q.replace(/,.*$/, ""))} · <a href="/#ubicacion">Ver mapa</a>. Envíos: el costo te lo pasamos por WhatsApp.` : "Local en San Luis 1834, Mar del Plata. Envíos: el costo te lo pasamos por WhatsApp.";
     $("#waNum").textContent = S.whatsapp_visible || API.prettyPhone(S.whatsapp);
     $("#mnavWa").textContent = S.whatsapp_visible || API.prettyPhone(S.whatsapp);
     $("#navWa").href = `https://wa.me/${S.whatsapp}?text=${encodeURIComponent(window.SettoMSG.render("consulta", {}, S))}`;
