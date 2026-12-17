@@ -67,7 +67,7 @@
     f: { tipo: "todos", cuenta: "todas", q: "", anul: false },
     verHechas: false,
     csel: new Set(), clug: localStorage.getItem("setto-caja-lugar") || "", cnuevo: false, cdraft: "",
-    r: { modo: "semana", socio: "todos", ref: hoy() },
+    r: { modo: "semana", socio: "todos", ref: hoy(), antes: false },
   };
   const cuentaN = (id) => (S.cuentas.find((c) => c.id === id) || {}).nombre || id || "—";
   const socioN = (id) => (S.socios.find((c) => c.id === id) || {}).nombre || id || "—";
@@ -257,7 +257,7 @@
 
       <h2 class="h2">Socios <small>${deben.length ? "Setto les debe" : "Nadie tiene plata puesta"}</small><span class="mores"><button class="more" data-go="inversion">Inversión</button><button class="more" data-go="retiros">Retiros</button></span></h2>
       <div class="deudas">${S.deudas.map((d) => `<div class="deuda"><span class="av">${esc(d.nombre[0])}</span>
-          <span class="t"><b>${esc(d.nombre)}</b>${Number(d.retirado) ? `Retiró ${fmt(d.retirado)} de ganancias` : "Sin retiros"}</span>
+          <span class="t"><b>${esc(d.nombre)}</b>${(() => { const r = (S.retiros || []).filter((m) => m.socio_id === d.id && retVale(m)).reduce((a, m) => a + Number(m.monto), 0); return r ? `Retiró ${fmt(r)} desde el ${CORTE_TXT}` : `Sin retiros desde el ${CORTE_TXT}`; })()}</span>
           <span class="m num ${d.le_debemos >= 1 ? "pend" : ""}">${d.le_debemos >= 1 ? fmt(d.le_debemos) : d.le_debemos <= -1 ? "debe " + fmt(d.le_debemos) : "al día"}</span>
           ${d.le_debemos >= 1 ? `<button data-devolver="${esc(d.id)}">Devolver</button>` : ""}</div>`).join("")}</div>
       ${costos ? costos.linkHTML() : ""}
@@ -323,6 +323,9 @@
   }
 
   /* ---------- RETIROS (por semana o mes, por socio) ---------- */
+  /* Inauguración del local: los retiros de socios arrancan de cero desde este día (los anteriores siguen guardados y se ven con "Ver antes"). */
+  const CORTE_RET = "2026-12-16", CORTE_TXT = "16/12";
+  const retVale = (m) => m.estado === "activo" && m.fecha >= CORTE_RET;
   const fd = (d) => { const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd); };
   const iso = (dt) => dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
   const lunes = (d) => { const t = fd(d); t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return iso(t); };
@@ -340,7 +343,8 @@
     const R = S.r, act = perDe(hoy(), R.modo), cur = perDe(R.ref, R.modo);
     const socs = S.socios.filter((s) => s.activo || S.retiros.some((m) => m.socio_id === s.id));
     const verSocs = R.socio === "todos" ? socs : socs.filter((s) => s.id === R.socio);
-    const todos = S.retiros.filter((m) => m.estado === "activo" && (R.socio === "todos" || m.socio_id === R.socio));
+    const todos = S.retiros.filter((m) => (R.antes ? m.estado === "activo" : retVale(m)) && (R.socio === "todos" || m.socio_id === R.socio));
+    const nAntes = S.retiros.filter((m) => m.estado === "activo" && m.fecha < CORTE_RET).length, tope = !R.antes && cur <= perDe(CORTE_RET, R.modo);
     const enPer = todos.filter((m) => perDe(m.fecha, R.modo) === cur).sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.created_at < b.created_at ? 1 : -1));
     const suma = (ms, sid) => ms.filter((m) => !sid || m.socio_id === sid).reduce((a, m) => a + Number(m.monto), 0);
     const tot = suma(enPer), mx = Math.max(1, ...verSocs.map((s) => suma(enPer, s.id)));
@@ -358,8 +362,9 @@
       <h1 class="h1">Retiros de socios</h1>
       <div class="filters">${chip("modo", "semana", "Por semana")}${chip("modo", "mes", "Por mes")}</div>
       <div class="filters">${chip("socio", "todos", "Todos")}${socs.map((s) => chip("socio", s.id, s.nombre)).join("")}</div>
-      <div class="rhead"><span class="mesnav"><button data-rper="-1" aria-label="Período anterior">‹</button><b>${esc(R.modo === "semana" && cur === act ? "Esta semana" : perNombre(cur, R.modo))}</b><button data-rper="1" aria-label="Período siguiente" ${cur >= act ? "disabled" : ""}>›</button></span>
+      <div class="rhead"><span class="mesnav"><button data-rper="-1" aria-label="Período anterior" ${tope ? "disabled" : ""}>‹</button><b>${esc(R.modo === "semana" && cur === act ? "Esta semana" : perNombre(cur, R.modo))}</b><button data-rper="1" aria-label="Período siguiente" ${cur >= act ? "disabled" : ""}>›</button></span>
         ${cur !== act ? `<button class="more" data-rhoy>Volver a hoy</button>` : ""}</div>
+      <p class="kpinote rcorte">${R.antes ? `Mostrando también los retiros de antes de la inauguración.` : `Desde la inauguración (${CORTE_TXT}) los retiros arrancan de cero.`}${nAntes ? ` <button class="more" data-rantes>${R.antes ? "Ver solo desde el " + CORTE_TXT : `Ver los ${nAntes} de antes`}</button>` : ""}</p>
       ${R.modo === "semana" ? `<p class="kpinote" style="margin-top:0">Lunes a domingo · ${esc(perNombre(cur, "semana"))}</p>` : ""}
       <div class="rsoc">${verSocs.map((s) => { const v = suma(enPer, s.id), n = enPer.filter((m) => m.socio_id === s.id).length;
         return `<div class="rs"><span class="av">${esc(s.nombre[0])}</span><span class="t"><b>${esc(s.nombre)}</b><span>${n ? `${n} retiro${n > 1 ? "s" : ""}` : "Sin retiros"}</span></span>
@@ -379,7 +384,7 @@
       <div class="toolsrow"><button class="ghost" data-rcsv>Descargar retiros (CSV)</button></div>`;
   }
   function csvRetiros() {
-    const R = S.r, rows = S.retiros.filter((m) => m.estado === "activo" && (R.socio === "todos" || m.socio_id === R.socio)).slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+    const R = S.r, rows = S.retiros.filter((m) => (R.antes ? m.estado === "activo" : retVale(m)) && (R.socio === "todos" || m.socio_id === R.socio)).slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [["Fecha", "Semana (lunes)", "Mes", "Socio", "Monto", "Cuenta", "Detalle", "Cargó"].map(q).join(";")].concat(rows.map((m) =>
       [m.fecha, lunes(m.fecha), mesDe(m.fecha), socioN(m.socio_id), String(m.monto).replace(".", ","), cuentaN(m.cuenta_id), m.detalle, m.registro].map(q).join(";")));
@@ -1113,6 +1118,7 @@
     if (d.rper) { const k = perMov(perDe(S.r.ref, S.r.modo), S.r.modo, +d.rper); S.r.ref = S.r.modo === "mes" ? k + "-01" : k; return render(); }
     if (d.rir) { S.r.ref = S.r.modo === "mes" ? d.rir + "-01" : d.rir; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     if (d.rhoy !== undefined) { S.r.ref = hoy(); return render(); }
+    if (d.rantes !== undefined) { S.r.antes = !S.r.antes; if (!S.r.antes && S.r.ref < CORTE_RET) S.r.ref = hoy(); return render(); }
     if (d.rnew !== undefined) return movForm({ tipo: "retiro", socio_id: S.r.socio === "todos" ? null : S.r.socio });
     if (d.rcsv !== undefined) return csvRetiros();
     if (d.icsv !== undefined) return csvInversion();
