@@ -1,4 +1,4 @@
-/* Local · mostrador, barra y comandas del día. Usa los tokens de site.css y lo básico de panel.css. */
+/* Local · mostrador, pedidos abiertos y comandas del día. Usa los tokens de site.css y lo básico de panel.css. */
 body.local{background:var(--bg);min-height:100vh}
 .loading{padding:60px 0;text-align:center;color:var(--ink-2)}
 .hintp{display:block;margin-top:8px}
@@ -159,7 +159,6 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .bc .bf .icbtn{margin-left:auto}
 .bvacio{grid-column:1/-1;display:grid;justify-items:center;gap:8px;padding:50px 20px;color:var(--ink-2);text-align:center}
 .bvacio img{width:80px;opacity:.75}
-body[data-view="barra"] .lbar .appsw{display:none}
 
 /* ---------- HOY ---------- */
 .hoy{max-width:900px;padding-block:18px 40px}
@@ -207,7 +206,7 @@ body[data-view="barra"] .lbar .appsw{display:none}
 /* categoría Local: productos que no están en la web (sin foto) */
 .tile.lp{grid-template-rows:1fr auto;min-height:96px;padding:12px 10px}
 .tile.lp .tn{font-size:1rem}
-.tile.lp.ed{border-style:dashed}
+.tile.ed{border-style:dashed}
 .tile.otro{border-style:dashed;background:transparent;color:var(--turquesa)}
 .tile.otro .tn{font-family:var(--display);font-size:1.05rem}
 .lpnote{margin:12px 2px 0;font-size:.85rem;color:var(--ink-2)}
@@ -232,3 +231,32 @@ body[data-view="barra"] .lbar .appsw{display:none}
 .cl-line{font-size:.86rem;margin:0}
 .cl-row{display:flex;gap:8px}
 .cl-row .inp{flex:1;padding:9px 11px}
+
+/* ---------- categorías del mostrador (settings.local_categorias) ---------- */
+.catsrow{display:flex;align-items:flex-start;gap:8px}
+.catsrow .cats{flex:1;min-width:0}
+.catsrow .catsed{flex:none;margin-top:4px;white-space:nowrap}
+.catsed[aria-pressed="true"]{background:var(--turquesa);color:#fff;border-color:var(--turquesa)}
+.cats button small{font-family:var(--texto);font-size:.72rem;opacity:.75}
+.edbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin:-4px 0 12px;padding:8px 12px;border-radius:14px;background:color-mix(in srgb,var(--coral) 22%,var(--card));font-size:.86rem;font-weight:600}
+.catl{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
+.catl li{display:grid;grid-template-columns:1fr auto 38px 38px 38px;align-items:center;gap:6px}
+.catl li .inp{padding:9px 11px}
+.catl li small{color:var(--ink-2);font-size:.78rem;min-width:22px;text-align:right}
+.icbtn.ghost{border-color:transparent;background:transparent}
+.icbtn:disabled{opacity:.35}
+.clubbtn{white-space:nowrap}
+
+/* ---------- Pedidos: comandas abiertas con detalle, total y pago ---------- */
+.pd .bh{all:unset;cursor:pointer;display:flex;align-items:baseline;gap:8px}
+.pd li{grid-template-columns:34px 1fr auto}
+.pd li .ip{font-size:.86rem;color:var(--ink-2);white-space:nowrap}
+.pdtot{display:flex;align-items:baseline;justify-content:flex-end;gap:10px;border-top:1.5px dashed color-mix(in srgb,var(--turquesa) 35%,transparent);padding-top:8px}
+.pdtot b{font-family:var(--display);font-size:1.5rem;font-weight:400;color:var(--turquesa)}
+.pdpago{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.84rem}
+.pd .tag{border-radius:999px;padding:3px 10px;font-size:.78rem;font-weight:700}
+.pd .tag.ok{background:color-mix(in srgb,var(--turquesa) 14%,var(--card));color:var(--turquesa)}
+.pd .tag.sc{background:var(--coral);color:var(--ink)}
+.bc.cerrada{opacity:.8;box-shadow:none;border-style:dashed}
+.pedidos .bhead .btn{white-space:nowrap}
+@media (max-width:560px){.pedidos .bhead{flex-wrap:wrap}.catl li{grid-template-columns:1fr auto 34px 34px 34px}}
