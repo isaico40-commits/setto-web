@@ -244,7 +244,7 @@
     const lista = por.get(S.cat) || [];
     $("#view").innerHTML = `<div class="pos">
       <section class="pos-l">
-        <div class="catsrow"><div class="cats" role="tablist">${hay.map((c) => `<button role="tab" data-cat="${esc(c.id)}" aria-selected="${c.id === S.cat}">${esc(c.nombre)}${S.editCats ? ` <small class="num">${por.get(c.id).length}</small>` : ""}</button>`).join("")}</div>
+        <div class="catsrow"><button class="icbtn cscroll" data-cscroll="-1" aria-label="Ver categorías anteriores" hidden>‹</button><div class="cats" role="tablist">${hay.map((c) => `<button role="tab" data-cat="${esc(c.id)}" aria-selected="${c.id === S.cat}">${esc(c.nombre)}${S.editCats ? ` <small class="num">${por.get(c.id).length}</small>` : ""}</button>`).join("")}</div><button class="icbtn cscroll" data-cscroll="1" aria-label="Ver más categorías" hidden>›</button>
           <button class="btn sm catsed" data-catsedit aria-pressed="${S.editCats}">${S.editCats ? "Listo" : "✎ Ordenar"}</button></div>
         ${S.editCats ? `<div class="edbar"><span>Tocá un producto para pasarlo a otra categoría${S.lprods.length ? " o cambiarle el precio" : ""}.</span><button class="btn sm" data-catsman>Categorías…</button></div>` : ""}
         ${S.falta062 && S.cat === "otros" ? `<p class="muted">Para cargar productos que no están en la web falta correr <b>supabase/migrations/062_local_productos_propios.sql</b>.</p>` : ""}
@@ -253,7 +253,28 @@
       <aside class="pos-r" id="tk">${ticketHtml()}</aside>
     </div>
     <button class="tk-mini" data-tkopen ${S.ticket.length ? "" : "hidden"}><span><b class="num">${unidades()}</b> ${unidades() === 1 ? "producto" : "productos"}</span><b class="num">${money(total())}</b><span>Ver comanda ›</span></button>`;
+    catsScrollInit();
   }
+  /* barra de categorías: scroll con la rueda del mouse, flechas ‹ › y la posición se mantiene al cambiar de categoría */
+  function catsFlechas() {
+    const el = $(".cats"); if (!el) return;
+    const max = el.scrollWidth - el.clientWidth - 2;
+    document.querySelectorAll("[data-cscroll]").forEach((b) => { b.hidden = max <= 0; b.disabled = +b.dataset.cscroll < 0 ? el.scrollLeft <= 2 : el.scrollLeft >= max; });
+  }
+  function catsScrollInit() {
+    const el = $(".cats"); if (!el) return;
+    // posición guardada, corrida lo justo para que se vea la categoría elegida (sin animación)
+    catsFlechas(); // primero las flechas: cambian el ancho visible
+    let x = S.catsScroll || 0;
+    const sel = el.querySelector('[aria-selected="true"]');
+    if (sel) { const c = el.getBoundingClientRect(), r = sel.getBoundingClientRect(), ini = r.left - c.left + el.scrollLeft, fin = ini + r.width;
+      if (ini < x) x = ini - 24; else if (fin > x + el.clientWidth) x = fin - el.clientWidth + 24; }
+    el.scrollTo({ left: Math.max(0, x), behavior: "instant" });
+    el.addEventListener("scroll", () => { S.catsScroll = el.scrollLeft; catsFlechas(); }, { passive: true });
+    el.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) { e.preventDefault(); el.scrollLeft += e.deltaY; } }, { passive: false });
+    catsFlechas();
+  }
+  window.addEventListener("resize", catsFlechas);
   function lpTileHtml(x) {
     const q = S.ticket.filter((l) => l.tipo === "lp" && l.lp === x.id).reduce((a, l) => a + l.qty, 0);
     return `<button class="tile lp${S.editCats ? " ed" : ""}" data-lp="${esc(x.id)}"><span class="tn">${esc(x.nombre)}</span><span class="tp num">${money(x.precio)}</span>${S.editCats ? `<span class="tq">✎</span>` : q ? `<span class="tq num">${q}</span>` : ""}</button>`;
@@ -749,6 +770,7 @@
     if (d.ptest !== undefined) return imprimir({ numero: 0, nombre: "Prueba", created_at: new Date().toISOString(), registro: S.me || "Setto", pagado: true, pago: "Efectivo", total: 5000, descuento: 0, items: [{ qty: 1, nombre: "Caramel Vanilla Dirty", size: "16 oz", detalle: "Leche de avena · Sin hielo", nota: "poco dulce", subtotal: 5000 }] }, "ambos");
     if (d.fs !== undefined) { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (_) {} return; }
     /* tickear */
+    if (d.cscroll) { const el = $(".cats"); if (el) el.scrollBy({ left: +d.cscroll * Math.max(200, el.clientWidth * 0.7), behavior: "smooth" }); return; }
     if (d.cat) { S.cat = d.cat; ls.set("setto-local-cat", S.cat); return vTickear(); }
     if (d.p) {
       const p = find(d.p); if (!p || !vendible(p)) return;

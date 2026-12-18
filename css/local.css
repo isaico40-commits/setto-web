@@ -260,3 +260,12 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .bc.cerrada{opacity:.8;box-shadow:none;border-style:dashed}
 .pedidos .bhead .btn{white-space:nowrap}
 @media (max-width:560px){.pedidos .bhead{flex-wrap:wrap}.catl li{grid-template-columns:1fr auto 34px 34px 34px}}
+/* barra de categorías con scroll: flechas y barrita visible con mouse */
+.catsrow .cscroll{flex:none;margin-top:6px;width:36px;height:36px;font-size:1.3rem;line-height:1;color:var(--turquesa)}
+.catsrow .cscroll[hidden]{display:none}
+@media (hover:hover) and (pointer:fine){
+  .cats{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--turquesa) 55%,transparent) transparent;padding-bottom:8px}
+  .cats::-webkit-scrollbar{height:7px}
+  .cats::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--turquesa) 55%,transparent);border-radius:9px}
+}
+@media (max-width:560px){.catsrow .cscroll{display:none}}
