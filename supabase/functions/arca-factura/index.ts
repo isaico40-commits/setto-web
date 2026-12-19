@@ -1,7 +1,8 @@
 // Edge Function · arca-factura (la llama el Local con la sesión del equipo)
 // Emite Factura C (monotributo, consumidor final) por WSFEv1 de ARCA para las ventas del Local marcadas "pendiente",
 // y la Nota de Crédito C cuando anulan una venta ya facturada. Guarda CAE, número y vencimiento en la comanda.
-// Secretos: ARCA_CERT (certificado .crt en PEM) y ARCA_KEY (clave privada PEM). Nunca van al repo ni a la base.
+// Certificado y clave: secretos ARCA_CERT / ARCA_KEY de la función o, si no están, Supabase Vault (079: arca_key,
+// arca_cert_homo, arca_cert_prod). Nunca van al repo.
 // Datos del emisor, punto de venta y ambiente (homo/prod): settings.arca (078).
 //
 // POST { accion: "estado" }              → prueba la conexión (FEDummy + login + último número)
@@ -16,7 +17,7 @@ const URLS = {
 };
 const FACTURA_C = 11, NC_C = 13;
 type Amb = "homo" | "prod";
-type Cfg = { activo: boolean; ambiente: Amb; pto_vta: number; cuit: string };
+type Cfg = { activo: boolean; ambiente: Amb; pto_vta: number; cuit: string; cert: string; key: string };
 
 const xmlDes = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 const tag = (xml: string, t: string) => xml.match(new RegExp(`<(?:\\w+:)?${t}>([\\s\\S]*?)</(?:\\w+:)?${t}>`))?.[1];
@@ -28,7 +29,14 @@ const deFch = (s?: string) => (s && /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.sl
 async function config(): Promise<Cfg> {
   const { data } = await sb.from("settings").select("value").eq("key", "arca").maybeSingle();
   const v = data?.value ?? {};
-  return { activo: !!v.activo, ambiente: v.ambiente === "prod" ? "prod" : "homo", pto_vta: Number(v.pto_vta) || 0, cuit: String(v.cuit || "").replace(/\D/g, "") };
+  const ambiente: Amb = v.ambiente === "prod" ? "prod" : "homo";
+  let cert = env("ARCA_CERT"), key = env("ARCA_KEY");
+  if (!cert || !key) {
+    const { data: cr } = await sb.rpc("arca_credenciales");
+    cert = cert || cr?.[`arca_cert_${ambiente}`] || "";
+    key = key || cr?.arca_key || "";
+  }
+  return { activo: !!v.activo, ambiente, pto_vta: Number(v.pto_vta) || 0, cuit: String(v.cuit || "").replace(/\D/g, ""), cert, key };
 }
 
 const log = (amb: Amb, operacion: string, ok: boolean, detalle: unknown, comanda_id: string | null = null) =>
@@ -48,9 +56,9 @@ async function soap(url: string, action: string, body: string) {
 }
 
 // ---------- WSAA: ticket de acceso (12 h), guardado en arca_ta ----------
-function firmarTRA(servicio: string) {
-  const cert = forge.pki.certificateFromPem(env("ARCA_CERT").replace(/\\n/g, "\n"));
-  const key = forge.pki.privateKeyFromPem(env("ARCA_KEY").replace(/\\n/g, "\n"));
+function firmarTRA(cfg: Cfg, servicio: string) {
+  const cert = forge.pki.certificateFromPem(cfg.cert.replace(/\\n/g, "\n"));
+  const key = forge.pki.privateKeyFromPem(cfg.key.replace(/\\n/g, "\n"));
   const ahora = Date.now();
   const tra = `<?xml version="1.0" encoding="UTF-8"?><loginTicketRequest version="1.0"><header>` +
     `<uniqueId>${Math.floor(ahora / 1000)}</uniqueId>` +
@@ -75,7 +83,7 @@ function firmarTRA(servicio: string) {
 async function auth(cfg: Cfg) {
   const { data: ta } = await sb.from("arca_ta").select("token, sign, expira").eq("servicio", "wsfe").eq("ambiente", cfg.ambiente).maybeSingle();
   if (ta && new Date(ta.expira).getTime() - Date.now() > 10 * 60e3) return { Token: ta.token, Sign: ta.sign, Cuit: cfg.cuit };
-  const res = await soap(URLS[cfg.ambiente].wsaa, "", `<wsaa:loginCms><wsaa:in0>${firmarTRA("wsfe")}</wsaa:in0></wsaa:loginCms>`);
+  const res = await soap(URLS[cfg.ambiente].wsaa, "", `<wsaa:loginCms><wsaa:in0>${firmarTRA(cfg, "wsfe")}</wsaa:in0></wsaa:loginCms>`);
   const ticket = xmlDes(tag(res, "loginCmsReturn") || "");
   const token = tag(ticket, "token"), sign = tag(ticket, "sign"), expira = tag(ticket, "expirationTime");
   if (!token || !sign || !expira) throw new Error("ARCA no devolvió el ticket de acceso");
@@ -171,8 +179,9 @@ async function emitir(cfg: Cfg, id: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (!(await esEquipo(req))) return json({ error: "Solo el equipo puede facturar" }, 401);
-  if (!env("ARCA_CERT") || !env("ARCA_KEY")) return json({ error: "Falta conectar ARCA: cargá el certificado y la clave en los secretos de Supabase" }, 400);
   const cfg = await config();
+  if (!cfg.key) return json({ error: "Falta la clave de ARCA en Supabase" }, 400);
+  if (!cfg.cert) return json({ error: `Falta el certificado de ARCA para ${cfg.ambiente === "prod" ? "producción" : "prueba"}` }, 400);
   if (!cfg.cuit || !cfg.pto_vta) return json({ error: "Falta el CUIT o el punto de venta en la configuración de ARCA" }, 400);
   const { accion, id } = await req.json().catch(() => ({}));
 
