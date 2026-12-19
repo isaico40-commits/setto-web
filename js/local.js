@@ -55,7 +55,7 @@
     nombre: "", nota: "", desc: 0, verDesc: false,
     tel: "", card: null, wa: false, falta065: false, // Club: celular de la comanda que se está tickeando y su tarjeta
     sending: false, vistas: new Set(), club: {},
-    arca: null, falta077: false, // factura electrónica (settings.arca, migración 077)
+    arca: null, falta078: false, // factura electrónica (settings.arca, migración 078)
     print: Object.assign({ auto: false, cliente: false, ancho: 80 }, ls.get("setto-local-print", {})),
   };
   const guardarTicket = () => ls.set("setto-local-ticket", S.ticket);
@@ -148,7 +148,7 @@
     S.finde = ((finde && finde.data) || {}).value || {};
     S.club = (!club.error && club.data && club.data.value) || {};
     S.lcats = (!lcats.error && lcats.data && lcats.data.value) || null;
-    S.arca = (!arcaCfg.error && arcaCfg.data && arcaCfg.data.value) || null; S.falta077 = !S.arca; // sin la fila: falta correr la 077
+    S.arca = (!arcaCfg.error && arcaCfg.data && arcaCfg.data.value) || null; S.falta078 = !S.arca; // sin la fila: falta correr la 078
     S.falta062 = !!lprods.error; S.lprods = lprods.error ? [] : lprods.data || [];
     S.prods = fail(prods) || []; S.pers = (fail(pers) || {}).value || {}; S.socios = (fail(socios) || []).filter((s) => s.activo);
     // el borrador guardado se limpia si cambió la carta
@@ -627,7 +627,7 @@
       </div></div>
       <details class="anul"><summary>Anular comanda</summary><input class="inp" id="anMot" maxlength="140" placeholder="¿Por qué? (ej. se cargó dos veces)"><button class="btn sm" data-anular="${c.id}">Anular${c.pagado ? " y sacar de la caja" : ""}</button></details>`}`);
   }
-  /* ---------- ARCA: factura electrónica C (077 + Edge Function arca-factura) ---------- */
+  /* ---------- ARCA: factura electrónica C (078 + Edge Function arca-factura) ---------- */
   const arcaOn = () => !!(S.arca && S.arca.activo);
   const arcaDef = () => !(S.arca && S.arca.por_defecto === false);
   const nroCbte = (pto, nro) => `${String(pto || 0).padStart(5, "0")}-${String(nro || 0).padStart(8, "0")}`;
@@ -750,7 +750,7 @@
       ${arcaCfgHtml()}`);
   }
   function arcaCfgHtml() {
-    if (S.falta077) return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA</span><p class="muted">Para facturar con ARCA falta correr <b>supabase/migrations/077_arca_factura.sql</b> en el SQL Editor de Supabase.</p></div>`;
+    if (S.falta078) return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA</span><p class="muted">Para facturar con ARCA falta correr <b>supabase/migrations/078_arca_factura.sql</b> en el SQL Editor de Supabase.</p></div>`;
     const A = S.arca;
     return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA (para todos los dispositivos)</span>
       <label class="tg"><input type="checkbox" id="aActivo" ${A.activo ? "checked" : ""}> Facturación activada</label>

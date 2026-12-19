@@ -1,4 +1,4 @@
--- 077 · Local: factura electrónica con ARCA (web service WSFEv1), Factura C de monotributo a consumidor final.
+-- 078 · Local: factura electrónica con ARCA (web service WSFEv1), Factura C de monotributo a consumidor final.
 --   - Interruptor general: settings.arca.activo. Apagado = las ventas no quedan "para facturar" y no se emite nada.
 --     Prendido = cada venta cobrada en el Local lleva "¿Factura? sí / no" (por defecto settings.arca.por_defecto).
 --   - La emite la Edge Function "arca-factura" (WSAA + WSFEv1). El certificado y la clave privada viven SOLO como
@@ -7,7 +7,7 @@
 --   - arca_ta: ticket de acceso de WSAA (dura 12 h). Solo lo lee/escribe la función (service role).
 --   - arca_log: cada pedido a ARCA y su respuesta resumida, para auditar o reclamar.
 --   - Si anulan una venta que ya tiene factura, queda la Nota de Crédito C pendiente y la emite la función.
---   - Requiere 058. Reemplaza a las 067/068 que nunca se corrieron (esos números los usan otras migraciones).
+--   - Requiere 058. Reemplaza a las 067/068 que nunca se corrieron. La 077 es la de códigos en el Local (PR #141): no se pisan.
 --   - Se puede correr más de una vez. No toca ventas existentes.
 
 insert into public.settings (key, value) values ('arca', jsonb_build_object(

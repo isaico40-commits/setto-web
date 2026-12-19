@@ -270,7 +270,7 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 }
 @media (max-width:560px){.catsrow .cscroll{display:none}}
 
-/* ---------- factura electrónica ARCA (077) ---------- */
+/* ---------- factura electrónica ARCA (078) ---------- */
 .chips.fct button[aria-pressed="true"]{background:var(--turquesa);color:#fff}
 .arcacfg{display:grid;gap:8px;margin-top:18px;padding-top:14px;border-top:1.5px dashed color-mix(in srgb,var(--turquesa) 35%,transparent)}
 .fct-need{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1.5px solid var(--coral);border-radius:14px;padding:10px 12px;margin:12px 0;background:color-mix(in srgb,var(--coral) 12%,var(--card));font-size:.88rem}

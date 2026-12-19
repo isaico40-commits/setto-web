@@ -2,7 +2,7 @@
 // Emite Factura C (monotributo, consumidor final) por WSFEv1 de ARCA para las ventas del Local marcadas "pendiente",
 // y la Nota de Crédito C cuando anulan una venta ya facturada. Guarda CAE, número y vencimiento en la comanda.
 // Secretos: ARCA_CERT (certificado .crt en PEM) y ARCA_KEY (clave privada PEM). Nunca van al repo ni a la base.
-// Datos del emisor, punto de venta y ambiente (homo/prod): settings.arca (077).
+// Datos del emisor, punto de venta y ambiente (homo/prod): settings.arca (078).
 //
 // POST { accion: "estado" }              → prueba la conexión (FEDummy + login + último número)
 // POST { accion: "emitir", id }          → emite la factura (o la nota de crédito) de esa comanda
