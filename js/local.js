@@ -55,6 +55,7 @@
     nombre: "", nota: "", desc: 0, verDesc: false,
     tel: "", card: null, wa: false, falta065: false, // Club: celular de la comanda que se está tickeando y su tarjeta
     sending: false, vistas: new Set(), club: {},
+    arca: null, falta078: false, // factura electrónica (settings.arca, migración 078)
     print: Object.assign({ auto: false, cliente: false, ancho: 80 }, ls.get("setto-local-print", {})),
   };
   const guardarTicket = () => ls.set("setto-local-ticket", S.ticket);
@@ -134,7 +135,7 @@
 
   /* ---------- carga ---------- */
   async function loadBase() {
-    const [prods, pers, socios, lprods, finde, club, lcats] = await Promise.all([
+    const [prods, pers, socios, lprods, finde, club, lcats, arcaCfg] = await Promise.all([
       sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img,oferta_de").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "personalizacion").maybeSingle(),
       sb.from("caja_socios").select("nombre,activo").order("orden"),
@@ -142,10 +143,12 @@
       sb.from("settings").select("value").eq("key", "finde").maybeSingle(),
       sb.from("settings").select("value").eq("key", "club").maybeSingle(),
       sb.from("settings").select("value").eq("key", "local_categorias").maybeSingle(),
+      sb.from("settings").select("value").eq("key", "arca").maybeSingle(),
     ]);
     S.finde = ((finde && finde.data) || {}).value || {};
     S.club = (!club.error && club.data && club.data.value) || {};
     S.lcats = (!lcats.error && lcats.data && lcats.data.value) || null;
+    S.arca = (!arcaCfg.error && arcaCfg.data && arcaCfg.data.value) || null; S.falta078 = !S.arca; // sin la fila: falta correr la 078
     S.falta062 = !!lprods.error; S.lprods = lprods.error ? [] : lprods.data || [];
     S.prods = fail(prods) || []; S.pers = (fail(pers) || {}).value || {}; S.socios = (fail(socios) || []).filter((s) => s.activo);
     // el borrador guardado se limpia si cambió la carta
@@ -205,7 +208,7 @@
         <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span></button>`).join("")}</nav>
         <span class="sp"></span>
         <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club">＋ Club</button>
-        <button class="icbtn" data-cfg title="Impresión" aria-label="Configurar impresión">🖨</button>
+        <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
         <button class="mebtn" data-who><i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span></button>
       </div></header>
       <main id="view"></main>`;
@@ -498,7 +501,7 @@
   function cobrarSheet(comanda) {
     // comanda = null → la comanda que se está tickeando; si no, una ya mandada que quedó sin cobrar
     const tot = comanda ? comanda.total : total();
-    C = { comanda, total: tot, pago: ls.get("setto-local-pago", "efectivo"), con: null };
+    C = { comanda, total: tot, pago: ls.get("setto-local-pago", "efectivo"), con: null, facturar: comanda && comanda.facturar != null ? comanda.facturar : arcaDef() };
     drawCobro();
   }
   function drawCobro() {
@@ -511,6 +514,7 @@
       ${pago === "efectivo" && tot > 0 ? `<div class="og"><span class="eyebrow">Paga con (opcional)</span><div class="chips">${sug.map((v) => `<button data-con="${v}" aria-pressed="${con === v}">${v === tot ? "Justo" : money(v)}</button>`).join("")}</div>
         <input class="inp num" id="cCon" inputmode="numeric" placeholder="Otro monto" value="${con != null && !sug.includes(con) ? con : ""}">
         ${vuelto != null ? `<p class="vuelto">Vuelto <b class="num">${money(vuelto)}</b></p>` : con != null ? `<p class="err">No alcanza</p>` : ""}</div>` : ""}
+      ${arcaOn() ? `<div class="og"><span class="eyebrow">¿Lleva factura?</span><div class="chips fct"><button data-cfact="1" aria-pressed="${C.facturar}">Facturar</button><button data-cfact="0" aria-pressed="${!C.facturar}">Sin factura</button></div></div>` : ""}
       <button class="btn solid big wide" data-cobok ${S.sending || (con != null && con < tot) ? "disabled" : ""}>${S.sending ? "Guardando…" : C.comanda ? "Cobrar" : "Cobrar"}</button>`);
   }
   async function enviar(pago, con) {
@@ -519,6 +523,8 @@
     try {
       let c = fail(await sb.rpc("local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, p_pago: pago || null, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
       if (pago) ls.set("setto-local-pago", pago);
+      const fact = C ? C.facturar : arcaDef();
+      if (pago && arcaOn() && c.facturar != null && c.facturar !== fact) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: fact })); } catch (_) {} }
       // Club: la comanda ya salió; si falla el sello, no se frena nada y se puede sumar después desde "Hoy"
       let club = null, clubErr = "";
       if (telOk(S.tel) && !S.falta065) { try { club = await anotarClub(c, S.tel, S.wa); c = club.comanda; } catch (err) { clubErr = err.message; } }
@@ -528,6 +534,7 @@
       S.sending = false; render();
       toast(`Comanda #${c.numero} en Pedidos${pago ? " · cobrada" : " · sin cobrar"}${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}${club ? (c.sellos ? ` · +${c.sellos} sello (${club.tarjeta.sellos}/${club.tarjeta.meta})` : c.pagado ? "" : " · el sello se suma al cobrar") : ""}`);
       if (clubErr) setTimeout(() => toast(`No se sumó al Club: ${clubErr}. Probá desde “Hoy”.`), 2700);
+      if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
       if (S.print.auto) imprimir(c, S.print.cliente && c.pagado ? "ambos" : "comanda");
       if (club && c.sellos && club.tarjeta.sellos >= club.tarjeta.meta) premioSheet(club.tarjeta);
     } catch (e) { S.sending = false; redrawTicket(); if (C && $("#sheet:not([hidden])")) drawCobro(); toast(e.message); }
@@ -536,10 +543,12 @@
     if (S.sending || !needMe()) return;
     S.sending = true; drawCobro();
     try {
-      const c = fail(await sb.rpc("local_cobrar", { p_id: C.comanda.id, p_pago: pago, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
+      let c = fail(await sb.rpc("local_cobrar", { p_id: C.comanda.id, p_pago: pago, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
+      if (arcaOn() && c.facturar != null && c.facturar !== C.facturar) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: C.facturar })); } catch (_) {} }
       ls.set("setto-local-pago", pago); S.sending = false; closeSheet();
       S.comandas = S.comandas.map((x) => (x.id === c.id ? c : x)); render();
       toast(`#${c.numero} cobrada${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}${c.sellos ? ` · +${c.sellos} sello al Club` : ""}`);
+      if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
       if (S.print.auto && S.print.cliente) imprimir(c, "cliente");
     } catch (e) { S.sending = false; drawCobro(); toast(e.message); }
   }
@@ -583,13 +592,20 @@
       <div class="kp"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
         <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("mp"))}</b></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
+      ${arcaPendHtml()}
       <ul class="hlist">${S.comandas.map((c) => `<li class="${c.estado === "anulada" ? "anul" : ""}"><button data-com="${c.id}">
           <b class="num">#${c.numero}</b><span class="hn">${esc(c.nombre || "Sin nombre")}<small>${hora(c.created_at)} · ${(c.items || []).reduce((a, i) => a + i.qty, 0)} prod. · ${esc(c.registro)}</small></span>
           <span class="he e-${c.estado}">${{ barra: "Abierto", lista: "Abierto", entregada: "Entregado", anulada: "Anulada" }[c.estado]}</span>
-          <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(c.pago || "") : "Sin cobrar"}</small></span></button>
+          <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(c.pago || "") + (c.factura_estado === "emitida" ? " · Factura C" : factPend(c) ? " · factura pendiente" : "") : "Sin cobrar"}</small></span></button>
           ${c.estado !== "anulada" && !c.pagado ? `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>` : ""}</li>`).join("") || `<li class="muted" style="padding:16px">Todavía no hay comandas hoy.</li>`}</ul>
       <p class="kpinote">Lo cobrado ya está en la Caja como “Venta en el local”. Si anulás una comanda cobrada, la entrada de la Caja se anula y los mochis vuelven al stock.</p>
     </div>`;
+  }
+  function arcaPendHtml() {
+    if (!arcaOn()) return "";
+    const p = S.comandas.filter(factPend);
+    if (!p.length) return "";
+    return `<div class="fct-need">${p.length} venta${p.length === 1 ? "" : "s"} con la factura (o nota de crédito) sin emitir · ${money(p.reduce((a, c) => a + c.total, 0))} <button class="btn sm solid" data-arcapend>Emitir pendientes</button></div>`;
   }
   function comandaSheet(id) {
     const c = S.comandas.find((x) => x.id === id); if (!c) return;
@@ -600,6 +616,7 @@
       ${c.nota ? `<p class="bnota">“${esc(c.nota)}”</p>` : ""}
       <div class="tk-tot"><span>Total</span><b class="num">${money(c.total)}</b></div>
       ${clubComandaHtml(c)}
+      ${factComandaHtml(c)}
       <p>${c.pagado ? `Cobrada · <b>${esc(c.pago || "")}</b>${c.paga_con ? ` · pagó con ${money(c.paga_con)}, vuelto ${money(c.paga_con - c.total)}` : ""}` : c.estado === "anulada" ? "" : "<b>Sin cobrar</b>"}</p>
       ${c.estado === "anulada" ? "" : `<div class="og"><div class="chips">
         ${c.pagado ? "" : `<button data-cobrarc="${c.id}">Cobrar</button>`}
@@ -609,6 +626,54 @@
         ${c.estado !== "entregada" ? `<button data-est="${c.id}:entregada">Marcar entregado</button>` : `<button data-est="${c.id}:barra">Reabrir</button>`}
       </div></div>
       <details class="anul"><summary>Anular comanda</summary><input class="inp" id="anMot" maxlength="140" placeholder="¿Por qué? (ej. se cargó dos veces)"><button class="btn sm" data-anular="${c.id}">Anular${c.pagado ? " y sacar de la caja" : ""}</button></details>`}`);
+  }
+  /* ---------- ARCA: factura electrónica C (078 + Edge Function arca-factura) ---------- */
+  const arcaOn = () => !!(S.arca && S.arca.activo);
+  const arcaDef = () => !(S.arca && S.arca.por_defecto === false);
+  const nroCbte = (pto, nro) => `${String(pto || 0).padStart(5, "0")}-${String(nro || 0).padStart(8, "0")}`;
+  const factPend = (c) => c.factura_estado === "pendiente" || c.factura_estado === "error" || (c.factura_estado === "emitida" && (c.nc_estado === "pendiente" || c.nc_estado === "error"));
+  function factComandaHtml(c) {
+    if (c.factura_estado === "emitida" && (c.estado === "anulada" || !c.pagado)) {
+      const nc = { emitida: `nota de crédito C ${nroCbte(c.factura_pto, c.nc_nro)} emitida`, pendiente: "falta la nota de crédito", error: "nota de crédito con error: " + (c.nc_error || "") }[c.nc_estado] || "";
+      return `<p class="cl-line">Factura C ${nroCbte(c.factura_pto, c.factura_nro)} · ${esc(nc)}${arcaOn() && c.nc_estado && c.nc_estado !== "emitida" ? ` · <button class="linkbtn" data-arcaemit="${c.id}">Emitir nota de crédito</button>` : ""}</p>`;
+    }
+    if (!c.pagado || c.estado === "anulada") return "";
+    if (c.factura_estado == null) return arcaOn() ? `<p class="cl-line">Se cobró con la facturación apagada · <button class="linkbtn" data-fact="${c.id}:1">Facturar esta venta</button></p>` : "";
+    const txt = { emitida: `Factura C ${nroCbte(c.factura_pto, c.factura_nro)} · CAE ${c.factura_cae || ""}`, pendiente: "Para facturar (pendiente)", error: "Factura con error: " + (c.factura_error || ""), no: "Sin factura" }[c.factura_estado] || "";
+    const emit = arcaOn() && (c.factura_estado === "pendiente" || c.factura_estado === "error") ? ` · <button class="linkbtn" data-arcaemit="${c.id}">${c.factura_estado === "error" ? "Reintentar" : "Emitir factura"}</button>` : "";
+    const cambiar = c.factura_estado !== "emitida" ? ` · <button class="linkbtn" data-fact="${c.id}:${c.facturar ? 0 : 1}">${c.facturar ? "Pasar a sin factura" : "Pasar a facturar"}</button>` : "";
+    return `<p class="cl-line">${esc(txt)}${emit}${cambiar}</p>`;
+  }
+  async function arcaFn(body) {
+    const { data, error } = await sb.functions.invoke("arca-factura", { body });
+    if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (_) {} throw new Error(m); }
+    return data;
+  }
+  async function recargarComanda(id) {
+    const r = await sb.from("comandas").select("*").eq("id", id).maybeSingle();
+    if (r.error || !r.data) return null;
+    S.comandas = S.comandas.some((x) => x.id === id) ? S.comandas.map((x) => (x.id === id ? r.data : x)) : S.comandas;
+    return r.data;
+  }
+  // emite y devuelve la comanda actualizada; si ARCA no responde, la venta queda pendiente y se reintenta después
+  async function emitirFactura(c, silencioso) {
+    let err = "";
+    try { await Promise.race([arcaFn({ accion: "emitir", id: c.id }), new Promise((_, no) => setTimeout(() => no(new Error("ARCA tardó demasiado")), 20000))]); }
+    catch (e) { err = e.message; }
+    const n = (await recargarComanda(c.id)) || c;
+    const nc = n.factura_estado === "emitida" && n.nc_estado;
+    if (err || (nc ? n.nc_estado !== "emitida" : n.factura_estado !== "emitida")) toast(`#${n.numero}: no salió ${nc ? "la nota de crédito" : "la factura"} (${err || n.factura_error || n.nc_error || "sin respuesta"}). Quedó pendiente.`);
+    else if (!silencioso) toast(nc ? `#${n.numero}: nota de crédito ${nroCbte(n.factura_pto, n.nc_nro)}` : `#${n.numero}: factura C ${nroCbte(n.factura_pto, n.factura_nro)}`);
+    if ($("#sheet").hidden) render();
+    return n;
+  }
+  async function emitirPendientes(b) {
+    if (b) { b.disabled = true; b.textContent = "Emitiendo…"; }
+    try {
+      const r = await arcaFn({ accion: "pendientes" });
+      toast(r.total ? `Emitidas ${r.emitidas} de ${r.total}${r.errores.length ? ` · con error: ${r.errores.length} (${r.errores[0].error})` : ""}` : "No hay nada pendiente");
+    } catch (e) { toast(e.message); }
+    await loadComandas().catch(() => {}); render();
   }
   function clubComandaHtml(c) {
     if (c.phone) return `<p class="cl-line">Setto Club · <b class="num">${ult4(c.phone)}</b> · ${c.sellos ? `sumó ${c.sellos} sello${c.sellos === 1 ? "" : "s"}` : c.estado === "anulada" ? "sin sellos (anulada)" : c.pagado ? "no sumó sello (compra mínima o Club apagado)" : "suma el sello al cobrar"}</p>`;
@@ -637,8 +702,27 @@
       <div class="pt-r pt-t"><span>TOTAL</span><span>${money(c.total)}</span></div>${c.pagado ? `<div class="pt-r"><span>${esc(c.pago || "")}</span><span></span></div>` : ""}
       ${c.paga_con ? `<div class="pt-r"><span>Pagó con</span><span>${money(c.paga_con)}</span></div><div class="pt-r"><span>Vuelto</span><span>${money(c.paga_con - c.total)}</span></div>` : ""}
       ${c.sellos ? `<hr><div class="pt-m">Setto Club: sumaste ${c.sellos} sello${c.sellos === 1 ? "" : "s"} · ${ult4(c.phone)}</div>` : ""}
+      ${fiscalHtml(c)}
       ${qrResenaHtml(c)}
-      <hr><div class="pt-m">No válido como factura · ¡Gracias!</div></div>`;
+      <hr><div class="pt-m">¡Gracias!</div></div>`;
+  }
+  // datos de la factura C (RG 4291/4892): emisor, número, CAE y QR de ARCA. Sin CAE el ticket no vale como factura.
+  function fiscalHtml(c) {
+    const A = S.arca || {};
+    if (c.factura_estado !== "emitida" || !c.factura_cae || c.estado === "anulada") return `<hr><div class="pt-m">No válido como factura</div>`;
+    const fecha = c.factura_fecha || hoy();
+    const datos = { ver: 1, fecha, cuit: Number(A.cuit), ptoVta: c.factura_pto, tipoCmp: c.factura_tipo || 11, nroCmp: Number(c.factura_nro), importe: c.total, moneda: "PES", ctz: 1, tipoDocRec: 99, nroDocRec: 0, tipoCodAut: "E", codAut: Number(c.factura_cae) };
+    let svg = "";
+    try { const q = window.qrcode(0, "M"); q.addData("https://www.afip.gob.ar/fe/qr/?p=" + btoa(JSON.stringify(datos))); q.make(); svg = q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); } catch (_) {}
+    const f = (iso) => (iso ? String(iso).split("-").reverse().join("/") : "");
+    const cuit = String(A.cuit || "").replace(/^(\d{2})(\d{8})(\d)$/, "$1-$2-$3");
+    return `<hr><div class="pt-fis"><b>FACTURA C</b> · Cód. 011<br>N° ${nroCbte(c.factura_pto, c.factura_nro)} · ${f(fecha)}<br>
+      ${esc(A.razon_social || "")}<br>CUIT ${esc(cuit)} · ${esc(A.condicion || "Responsable Monotributo")}<br>
+      ${A.iibb ? `IIBB ${esc(A.iibb)}<br>` : ""}${A.domicilio ? `${esc(A.domicilio)}<br>` : ""}${A.inicio_actividades ? `Inicio de actividades ${esc(f(A.inicio_actividades))}<br>` : ""}
+      A consumidor final</div>
+      <div class="pt-r"><span>CAE ${esc(c.factura_cae)}</span><span>Vto. ${f(c.factura_cae_vto)}</span></div>
+      ${svg ? `<div class="pt-qr">${svg}</div><div class="pt-m">Comprobante autorizado por ARCA</div>` : ""}
+      ${A.ambiente !== "prod" ? `<div class="pt-m"><b>PRUEBA (homologación) · sin validez</b></div>` : ""}`;
   }
   // QR para dejar la reseña de esta compra (066). Sin código (falta la migración) o sin cobrar, no va.
   function qrResenaHtml(c) {
@@ -657,12 +741,34 @@
   }
   function cfgSheet() {
     const P = S.print;
-    openSheet(`<div class="sh"><h3>Impresión en este dispositivo</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+    openSheet(`<div class="sh"><h3>Impresión y factura</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
       <label class="tg"><input type="checkbox" data-pcfg="auto" ${P.auto ? "checked" : ""}> Imprimir la comanda al guardarla</label>
       <label class="tg"><input type="checkbox" data-pcfg="cliente" ${P.cliente ? "checked" : ""}> Imprimir también el ticket del cliente (con precios)</label>
       <div class="og"><span class="eyebrow">Ancho del papel</span><div class="chips">${[58, 80].map((w) => `<button data-pancho="${w}" aria-pressed="${P.ancho === w}">${w} mm</button>`).join("")}</div></div>
       <button class="btn" data-ptest>Imprimir una prueba</button>
-      <p class="hintp">Usa la impresora que tenga configurada este dispositivo. Para que salga sin el cuadro de “Imprimir”, en una compu se abre Chrome con <code>--kiosk-printing</code> y la térmica como predeterminada.</p>`);
+      <p class="hintp">Usa la impresora que tenga configurada este dispositivo. Para que salga sin el cuadro de “Imprimir”, en una compu se abre Chrome con <code>--kiosk-printing</code> y la térmica como predeterminada.</p>
+      ${arcaCfgHtml()}`);
+  }
+  function arcaCfgHtml() {
+    if (S.falta078) return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA</span><p class="muted">Para facturar con ARCA falta correr <b>supabase/migrations/078_arca_factura.sql</b> en el SQL Editor de Supabase.</p></div>`;
+    const A = S.arca;
+    return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA (para todos los dispositivos)</span>
+      <label class="tg"><input type="checkbox" id="aActivo" ${A.activo ? "checked" : ""}> Facturación activada</label>
+      <p class="hintp">${A.activo ? "Al cobrar se elige “Facturar” o “Sin factura”, y la factura C sale sola." : "Apagada: se cobra igual que siempre y no se emite ninguna factura."}</p>
+      ${A.activo ? `<div class="og"><span class="eyebrow">Al cobrar, por defecto</span><div class="chips">${[[1, "Facturar"], [0, "Sin factura"]].map(([v, l]) => `<button data-adef="${v}" aria-pressed="${!!v === arcaDef()}">${l}</button>`).join("")}</div></div>` : ""}
+      <div class="og"><span class="eyebrow">Ambiente</span><div class="chips">${[["homo", "Prueba (homologación)"], ["prod", "Producción"]].map(([v, l]) => `<button data-aamb="${v}" aria-pressed="${(A.ambiente || "homo") === v}">${l}</button>`).join("")}</div></div>
+      <label class="f">Punto de venta (web services)<input class="inp num" id="aPto" inputmode="numeric" value="${esc(A.pto_vta || "")}" placeholder="Ej. 3"></label>
+      <label class="f">Domicilio comercial<input class="inp" id="aDom" value="${esc(A.domicilio || "")}" maxlength="120"></label>
+      <label class="f">Inicio de actividades<input class="inp" id="aIni" type="date" value="${esc(A.inicio_actividades || "")}"></label>
+      <label class="f">Ingresos Brutos<input class="inp" id="aIibb" value="${esc(A.iibb || "")}" maxlength="40" placeholder="N° o “Exento”"></label>
+      <div class="chips"><button data-aguardar>Guardar datos</button><button data-aprobar>Probar conexión</button></div>
+      <p class="hintp">${esc(A.razon_social || "")} · CUIT ${esc(A.cuit || "")} · ${esc(A.condicion || "")}. El certificado de ARCA va como secreto de Supabase, nunca acá.</p></div>`;
+  }
+  async function guardarArca(cambios) {
+    const v = { ...S.arca, ...cambios };
+    const r = await sb.from("settings").upsert({ key: "arca", value: v, updated_at: new Date().toISOString() });
+    if (r.error) { toast(clean(r.error.message)); return false; }
+    S.arca = v; return true;
   }
 
   /* ---------- sumar a alguien al Setto Club a mano (sin compra) ----------
@@ -746,6 +852,7 @@
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "tkWa") { S.wa = e.target.checked; return; }
+    if (e.target.id === "aActivo") { const v = e.target.checked; guardarArca({ activo: v }).then((ok) => { if (ok) toast(v ? "Facturación ARCA activada" : "Facturación ARCA apagada"); cfgSheet(); render(); }); return; }
     if (e.target.id === "lGuardar" && L) { L.guardar = e.target.checked; const bx = $("#lCatBox"); if (bx) bx.hidden = !L.guardar; return; }
     const k = e.target.dataset && e.target.dataset.pcfg; if (!k) return;
     S.print[k] = e.target.checked; ls.set("setto-local-print", S.print);
@@ -766,6 +873,21 @@
     if (d.who !== undefined) return whoSheet();
     if (d.iam) { S.me = d.iam; localStorage.setItem("setto-caja-yo", S.me); closeSheet(); render(); toast(`Hola, ${S.me}`); return; }
     if (d.cfg !== undefined) return cfgSheet();
+    if (d.arcaemit) { b.disabled = true; await emitirFactura({ id: d.arcaemit }); return comandaSheet(d.arcaemit); }
+    if (d.arcapend !== undefined) return emitirPendientes(b);
+    if (d.adef) { const v = d.adef === "1"; if (await guardarArca({ por_defecto: v })) toast(v ? "Por defecto: facturar" : "Por defecto: sin factura"); return cfgSheet(); }
+    if (d.aamb) { if (await guardarArca({ ambiente: d.aamb })) toast(d.aamb === "prod" ? "ARCA: producción" : "ARCA: prueba"); return cfgSheet(); }
+    if (d.aguardar !== undefined) {
+      const ok = await guardarArca({ pto_vta: parseInt(($("#aPto") || {}).value, 10) || null, domicilio: $("#aDom").value.trim(), inicio_actividades: $("#aIni").value, iibb: $("#aIibb").value.trim() });
+      if (ok) toast("Datos de ARCA guardados"); return cfgSheet();
+    }
+    if (d.aprobar !== undefined) {
+      b.disabled = true; b.textContent = "Probando…";
+      try { const r = await arcaFn({ accion: "estado" }); toast(`ARCA ${r.ambiente === "prod" ? "producción" : "prueba"} OK · pto ${r.pto_vta} · última factura ${r.ultima_factura}`); }
+      catch (e) { toast(e.message); }
+      b.disabled = false; b.textContent = "Probar conexión"; return;
+    }
+    if (d.fact) { const [id, v] = d.fact.split(":"); const c = await rpc("local_facturar", { p_id: id, p_facturar: v === "1" }, (x) => `#${x.numero}: ${x.facturar ? "para facturar" : "sin factura"}`); if (c) { if (arcaOn() && c.factura_estado === "pendiente") await emitirFactura(c); comandaSheet(id); } return; }
     if (d.pancho) { S.print.ancho = +d.pancho; ls.set("setto-local-print", S.print); return cfgSheet(); }
     if (d.ptest !== undefined) return imprimir({ numero: 0, nombre: "Prueba", created_at: new Date().toISOString(), registro: S.me || "Setto", pagado: true, pago: "Efectivo", total: 5000, descuento: 0, items: [{ qty: 1, nombre: "Caramel Vanilla Dirty", size: "16 oz", detalle: "Leche de avena · Sin hielo", nota: "poco dulce", subtotal: 5000 }] }, "ambos");
     if (d.fs !== undefined) { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (_) {} return; }
@@ -849,6 +971,7 @@
     if (C) {
       if (d.pago) { C.pago = d.pago; if (d.pago !== "efectivo") C.con = null; return drawCobro(); }
       if (d.con) { C.con = C.con === +d.con ? null : +d.con; return drawCobro(); }
+      if (d.cfact !== undefined) { C.facturar = d.cfact === "1"; return drawCobro(); }
       if (d.cobok !== undefined) return C.comanda ? cobrarExistente(C.pago, C.con) : enviar(C.pago, C.con);
     }
     /* pedidos y hoy */
@@ -874,7 +997,7 @@
     if (d.anular) {
       if (!needMe()) return;
       const mot = ($("#anMot") || {}).value || ""; if (!mot.trim()) { toast("Contá por qué se anula"); const i = $("#anMot"); if (i) i.focus(); return; }
-      b.disabled = true; const c = await rpc("local_anular", { p_id: d.anular, p_motivo: mot.trim(), p_quien: S.me }, (x) => `#${x.numero} anulada`); if (c) { closeSheet(); render(); } else b.disabled = false; return;
+      b.disabled = true; const c = await rpc("local_anular", { p_id: d.anular, p_motivo: mot.trim(), p_quien: S.me }, (x) => `#${x.numero} anulada`); if (c) { closeSheet(); render(); if (arcaOn() && c.nc_estado === "pendiente") emitirFactura(c); } else b.disabled = false; return;
     }
   });
   window.addEventListener("hashchange", () => { const v = vistaDe(location.hash.slice(1)); if (v && v !== S.view) go(v); });
