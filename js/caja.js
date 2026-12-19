@@ -583,7 +583,7 @@
       const mo = mochisDe(D.items), mids = Object.keys(mo);
       /* los mochis vendidos salen siempre del Café */
       const stk = mids.length ? `<div class="preview">${mids.map((pid) => { const it = stockItem(pid), p = prodPor(pid); if (!it) return `<div>${esc(p ? nombreDe(p) : pid)}: <span class="muted">sin stock vinculado, no se descuenta</span></div>`;
-          const a = it.cafe, b = editId ? null : a - mo[pid]; return `<div>${esc(it.nombre)} en Café: <b>${a}</b>${b === null ? ` <span class="muted">(se rehace al guardar: −${mo[pid]})</span>` : ` → <b class="${b < 0 ? "neg" : ""}">${b}</b>${b < 0 ? ' <span class="muted">queda en negativo: revisá el stock</span>' : ""}`}</div>`; }).join("")}</div>` : "";
+          const a = it.cafe, b = editId ? null : a - mo[pid]; return `<div>${esc(it.nombre)} en stock: <b>${a}</b>${b === null ? ` <span class="muted">(se rehace al guardar: −${mo[pid]})</span>` : ` → <b class="${b < 0 ? "neg" : ""}">${b}</b>${b < 0 ? ' <span class="muted">queda en negativo: revisá el stock</span>' : ""}`}</div>`; }).join("")}</div>` : "";
       return `<div class="fl vend"><span>¿Qué se vendió?</span>
         ${lineas ? `<div class="vls">${lineas}</div>` : `<p class="hintp">Tocá los productos. El precio sale de la carta y lo podés cambiar.</p>`}
         <div class="vpick">${grupos}</div>
@@ -750,7 +750,7 @@
       <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:12px"><span class="bigamt num ${an ? "" : ""}" style="${an ? "text-decoration:line-through;color:var(--tachado)" : ""}">${im.txt}</span><span class="muted">${esc(im.sub)}</span></div>
       <dl class="dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       ${(m.items || []).length ? `<div class="vdet"><b>Qué se vendió</b>${m.items.map((l) => `<div><span>${esc(lineaTxt(l))}</span><span class="num">${fmt((Number(l.qty) || 0) * (Number(l.precio) || 0))}</span></div>`).join("")}
-        ${(() => { const nm = Object.values(mochisDe(m.items)).reduce((a, b) => a + b, 0); return nm ? `<p class="hintp">${an ? "Los mochis volvieron al stock al anularla." : `Descontó ${nm} mochi${nm > 1 ? "s" : ""} del stock del Café.`}</p>` : ""; })()}</div>` : ""}
+        ${(() => { const nm = Object.values(mochisDe(m.items)).reduce((a, b) => a + b, 0); return nm ? `<p class="hintp">${an ? "Los mochis volvieron al stock al anularla." : `Descontó ${nm} mochi${nm > 1 ? "s" : ""} del stock.`}</p>` : ""; })()}</div>` : ""}
       ${/^pedido:/.test(m.legacy_id || "") && /STT-\w+/.test(m.detalle || "") ? `<a class="btn" style="margin-top:12px" href="panel.html#pedidos/${an ? "cancelado" : "entregado"}/${encodeURIComponent((m.detalle.match(/STT-\w+/) || [""])[0])}">Ver el pedido en el panel →</a>` : ""}
       <div id="mlog" style="margin-top:14px"></div>
       ${an ? "" : `<div class="btnrow" style="margin-top:16px"><button class="btn" data-edit="${m.id}">Editar</button>${m.tipo !== "ajuste" ? `<button class="btn" data-dup="${m.id}">Repetir</button>` : ""}<button class="btn danger" data-anular="${m.id}">Anular</button></div>`}`);
@@ -823,7 +823,6 @@
      stock queda atado a su insumo con legacy_id "insumo:<id>" (sin migración:
      el tipo del insumo, packaging o materia, decide la pestaña). Se cuentan en
      la unidad del insumo (g, ml o u) y se muestran en kg / l cuando conviene. */
-  const LUG = { cafe: "Café", produ: "Produ" };
   const STABS = [["mochi", "Mochis"], ["desc", "Descartables"], ["mat", "Materias primas"]];
   const INS_RE = /^insumo:([0-9a-f-]{36})$/i;
   const nfmt = (n) => Number(n || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 });
@@ -848,19 +847,32 @@
   };
   const valorDe = (it) => { const i = insDe(it), p = i && (S.insPre || {})[i.id]; return p == null ? null : (it.cafe + it.produ) * p; };
 
+  /* Un solo stock (Isa, 19/12): lo que quedó en Produ pasa al Café, que es el que mira la web y del que salen las ventas */
+  async function stockUnificar() {
+    const xs = S.stock.filter((i) => i.produ !== 0);
+    if (!xs.length || !S.me || S.unif) return;
+    S.unif = true;
+    try {
+      for (const i of xs) await sb.rpc("caja_stock_traslado", i.produ > 0
+        ? { p_item: i.id, p_desde: "produ", p_hacia: "cafe", p_cant: i.produ, p_registro: S.me }
+        : { p_item: i.id, p_desde: "cafe", p_hacia: "produ", p_cant: -i.produ, p_registro: S.me }).then(fail);
+      await loadAll(); if (S.view === "stock") vStock();
+    } catch (_) { S.unif = false; }
+  }
   function vStock() {
+    stockUnificar();
     const all = S.stock.filter((i) => i.activo), cat = S.stab;
     const items = all.filter((i) => catDe(i) === cat);
     const lowN = (c) => all.filter((i) => catDe(i) === c && i.minimo > 0 && i.cafe + i.produ <= i.minimo).length;
     const tabs = `<div class="seg stabs">${STABS.map(([k, l]) => { const n = lowN(k); return `<button type="button" data-stab="${k}" aria-pressed="${cat === k}">${l}${n ? ` <span class="stlow">${n}</span>` : ""}</button>`; }).join("")}</div>`;
     if (cat === "mochi") {
       $("#view").innerHTML = `<h1 class="h1">Stock</h1>${tabs}
-      <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes, trasladar o corregir, tocá <b>Más</b>.</p>
+      <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes o corregir, tocá <b>Más</b>.</p>
       <div class="stk">${items.map((i) => {
         const low = i.minimo > 0 && i.cafe + i.produ <= i.minimo;
         return `<div class="sitem ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(i.nombre)}</b>${low ? '<span class="pri urg">poco</span>' : ""}<button data-smas="${i.id}">Más</button></div>
-          <div class="places">${["cafe", "produ"].map((l) => `<div class="place"><span class="n"><span>${LUG[l]}</span><b class="num">${i[l]}</b></span>
-            <span class="stp"><button data-sq="${i.id}|${l}|-1" aria-label="Restar uno en ${LUG[l]}">−</button><button class="p" data-sq="${i.id}|${l}|1" aria-label="Sumar uno en ${LUG[l]}">+</button></span></div>`).join("")}</div>
+          <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${i.cafe + i.produ}</b></span>
+            <span class="stp"><button data-sq="${i.id}|cafe|-1" aria-label="Restar uno">−</button><button class="p" data-sq="${i.id}|cafe|1" aria-label="Sumar uno">+</button></span></div></div>
           ${(() => { const rv = (S.reservas || {})[i.id]; return rv ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""; })()}
           ${i.actualizado ? `<span class="hintp">Último cambio ${cuando(i.actualizado)}</span>` : ""}</div>`;
       }).join("") || `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>No hay productos en el stock.</span></div>`}</div>
@@ -882,9 +894,9 @@
         const low = i.minimo > 0 && i.cafe + i.produ <= i.minimo, u = uDe(i), ins = insDe(i), paso = pasoDe(i), v = valorDe(i);
         const pl = paso === 1 ? "1" : qty(paso, u);
         return `<div class="sitem ins ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(nomDe(i))}</b>${low ? '<span class="pri urg">reponer</span>' : ""}<button data-smas="${i.id}">Más</button></div>
-          <div class="places">${["cafe", "produ"].map((l) => `<div class="place"><span class="n"><span>${LUG[l]}</span><b class="num">${qty(i[l], u)}</b></span>
-            <span class="stp wide"><button data-sq="${i.id}|${l}|-${paso}" aria-label="Restar ${pl} en ${LUG[l]}">−${pl}</button><button class="p" data-sq="${i.id}|${l}|${paso}" aria-label="Sumar ${pl} en ${LUG[l]}">+${pl}</button></span></div>`).join("")}</div>
-          <span class="hintp">Total <b>${qty(i.cafe + i.produ, u)}</b>${ins && Number(ins.paquete) > 1 && i.cafe + i.produ >= Number(ins.paquete) ? ` · ≈ ${nfmt((i.cafe + i.produ) / Number(ins.paquete))} paq. de ${qty(ins.paquete, u)}` : ""}${i.minimo > 0 ? ` · avisa con ${qty(i.minimo, u)}` : ""}${v != null && v > 0 ? ` · vale ${fmt(Math.round(v))}` : ""}${i.actualizado ? ` · ${cuando(i.actualizado)}` : ""}</span></div>`;
+          <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${qty(i.cafe + i.produ, u)}</b></span>
+            <span class="stp wide"><button data-sq="${i.id}|cafe|-${paso}" aria-label="Restar ${pl}">−${pl}</button><button class="p" data-sq="${i.id}|cafe|${paso}" aria-label="Sumar ${pl}">+${pl}</button></span></div></div>
+          ${(() => { const h = [ins && Number(ins.paquete) > 1 && i.cafe + i.produ >= Number(ins.paquete) ? `≈ ${nfmt((i.cafe + i.produ) / Number(ins.paquete))} paq. de ${qty(ins.paquete, u)}` : "", i.minimo > 0 ? `avisa con ${qty(i.minimo, u)}` : "", v != null && v > 0 ? `vale ${fmt(Math.round(v))}` : "", i.actualizado ? cuando(i.actualizado) : ""].filter(Boolean).join(" · "); return h ? `<span class="hintp">${h}</span>` : ""; })()}</div>`;
       }).join("") || (pend.length ? "" : `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>No hay ${cat === "desc" ? "descartables" : "materias primas"} en el stock.</span></div>`)}</div>
       <div class="toolsrow"><button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button><button class="ghost" data-go="costos" data-ktab="insumos">Precios en Costos →</button></div>`;
   }
@@ -917,9 +929,10 @@
     if (!needMe()) return;
     const it = S.stock.find((x) => x.id === item);
     if (!it) return;
-    if (d < 0 && it[lugar] + d < 0) {
-      if (!insDe(it) || it[lugar] <= 0) return toast(`No hay en ${LUG[lugar]}. Usá Más → Contar si el número está mal.`);
-      d = -it[lugar]; // insumos: si queda menos que un paquete, saca lo que queda
+    const tot = it.cafe + it.produ;
+    if (d < 0 && tot + d < 0) {
+      if (!insDe(it) || tot <= 0) return toast(`No hay stock. Usá Más → Contar si el número está mal.`);
+      d = -tot; // insumos: si queda menos que un paquete, saca lo que queda
     }
     const k = `${item}|${lugar}`, p = stockPend[k] || (stockPend[k] = { delta: 0, t: 0 });
     p.delta += d; it[lugar] += d;
@@ -937,7 +950,7 @@
     stockFly[k] = d;
     try {
       fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: item, lugar, delta: d, registro: S.me }, movDe(it || {}, d))));
-      toast(`${it ? nomDe(it) : "Stock"}: ${it && insDe(it) ? (d > 0 ? "+" : "−") + qty(Math.abs(d), uDe(it)) : sgn(d)} en ${LUG[lugar]}`);
+      toast(`${it ? nomDe(it) : "Stock"}: ${it && insDe(it) ? (d > 0 ? "+" : "−") + qty(Math.abs(d), uDe(it)) : sgn(d)}`);
     } catch (e) {
       if (it) it[lugar] -= d;
       if (S.view === "stock") vStock();
@@ -965,15 +978,15 @@
   function stockMas(item) {
     if (!needMe()) return;
     const it = S.stock.find((x) => x.id === item);
-    const ins = insDe(it), f = (n) => sfmt(it, n), nm = nomDe(it);
-    const A = { acc: ins ? "sumar" : "mover", lugar: "cafe", desde: "produ", motivo: ins ? "uso" : "produccion", u: ins ? uIni(ins) : null };
+    const ins = insDe(it), f = (n) => sfmt(it, n), nm = nomDe(it), tot = it.cafe + it.produ;
+    const A = { acc: "sumar", motivo: ins ? "uso" : "venta", u: ins ? uIni(ins) : null };
     const draw = (sh) => {
-      const f2 = { mover: `<div class="fl"><span>Desde</span><div class="seg">${["produ", "cafe"].map((l) => `<button type="button" data-a="desde" data-v="${l}" aria-pressed="${A.desde === l}">${LUG[l]} (${f(it[l])})</button>`).join("")}</div></div><p class="hintp">Va a ${LUG[A.desde === "produ" ? "cafe" : "produ"]}.</p>`,
-        sumar: `<div class="fl"><span>Dónde</span><div class="seg">${["cafe", "produ"].map((l) => `<button type="button" data-a="lugar" data-v="${l}" aria-pressed="${A.lugar === l}">${LUG[l]}</button>`).join("")}</div></div>${ins ? `<p class="hintp">Para una compra. El precio se carga en Costos.</p>` : ""}`,
-        sacar: `<div class="fl"><span>Dónde</span><div class="seg">${["cafe", "produ"].map((l) => `<button type="button" data-a="lugar" data-v="${l}" aria-pressed="${A.lugar === l}">${LUG[l]} (${f(it[l])})</button>`).join("")}</div></div><div class="fl"><span>Motivo</span><div class="chips">${(ins ? [["uso", "Se usó"], ["merma", "Merma / se rompió / venció"], ["otro", "Otro"]] : [["venta", "Venta"], ["merma", "Merma / se rompió"], ["otro", "Otro"]]).map(([v, l]) => `<button type="button" class="chip" data-a="motivo" data-v="${v}" aria-pressed="${A.motivo === v}">${l}</button>`).join("")}</div></div>`,
-        contar: `<div class="fl"><span>Dónde</span><div class="seg">${["cafe", "produ"].map((l) => `<button type="button" data-a="lugar" data-v="${l}" aria-pressed="${A.lugar === l}">${LUG[l]} (${f(it[l])})</button>`).join("")}</div></div><p class="hintp">Poné cuánto hay de verdad. Se corrige la diferencia.</p>`,
+      const f2 = {
+        sumar: ins ? `<p class="hintp">Para una compra. El precio se carga en Costos.</p>` : "",
+        sacar: `<div class="fl"><span>Motivo</span><div class="chips">${(ins ? [["uso", "Se usó"], ["merma", "Merma / se rompió / venció"], ["otro", "Otro"]] : [["venta", "Venta"], ["merma", "Merma / se rompió"], ["otro", "Otro"]]).map(([v, l]) => `<button type="button" class="chip" data-a="motivo" data-v="${v}" aria-pressed="${A.motivo === v}">${l}</button>`).join("")}</div></div>`,
+        contar: `<p class="hintp">Ahora figura <b>${f(tot)}</b>. Poné cuánto hay de verdad y se corrige la diferencia.</p>`,
       }[A.acc];
-      const accs = ins ? [["sumar", "Compré"], ["sacar", "Sacar"], ["contar", "Contar"], ["mover", "Trasladar"]] : [["mover", "Trasladar"], ["sumar", "Sumar"], ["sacar", "Sacar"], ["contar", "Contar"]];
+      const accs = ins ? [["sumar", "Compré"], ["sacar", "Sacar"], ["contar", "Contar"]] : [["sumar", "Sumar"], ["sacar", "Sacar"], ["contar", "Contar"]];
       sh.innerHTML = `<div class="grab"></div><div class="sh"><h3>${esc(nm)}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
         <form class="form" id="sf"><div class="seg">${accs.map(([k, l]) => `<button type="button" data-a="acc" data-v="${k}" aria-pressed="${A.acc === k}">${l}</button>`).join("")}</div>
         ${f2}<label class="fl"><span>${A.acc === "contar" ? "Hay" : "Cantidad"}</span><input id="sCant" type="number" inputmode="decimal" min="0" step="${ins ? "any" : "1"}" value="${A.cant ?? ""}" placeholder="0"></label>
@@ -990,10 +1003,10 @@
       const n = ins ? aBase(ins, A.u, raw) : parseInt(raw, 10);
       if (!(n >= 0) || (A.acc !== "contar" && n === 0)) { er.textContent = "Poné una cantidad"; er.hidden = false; return; }
       try {
-        if (A.acc === "mover") { if (n > it[A.desde]) throw new Error(`En ${LUG[A.desde]} hay ${f(it[A.desde])}`); fail(await sb.rpc("caja_stock_traslado", { p_item: it.id, p_desde: A.desde, p_hacia: A.desde === "produ" ? "cafe" : "produ", p_cant: n, p_registro: S.me })); }
-        if (A.acc === "sumar") fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: it.id, lugar: A.lugar, delta: n, registro: S.me }, movDe(it, n))));
-        if (A.acc === "sacar") { if (n > it[A.lugar]) throw new Error(`En ${LUG[A.lugar]} hay ${f(it[A.lugar])}`); fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: it.id, lugar: A.lugar, delta: -n, registro: S.me }, movDe(it, -n, A.motivo)))); }
-        if (A.acc === "contar") fail(await sb.rpc("caja_stock_contar", { p_item: it.id, p_lugar: A.lugar, p_cant: n, p_registro: S.me }));
+        // un solo stock: todo se mueve en "cafe" (el que mira la web); lo que quedara en produ se suma al contar
+        if (A.acc === "sumar") fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: it.id, lugar: "cafe", delta: n, registro: S.me }, movDe(it, n))));
+        if (A.acc === "sacar") { if (n > tot) throw new Error(`Hay ${f(tot)}`); fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: it.id, lugar: "cafe", delta: -n, registro: S.me }, movDe(it, -n, A.motivo)))); }
+        if (A.acc === "contar") fail(await sb.rpc("caja_stock_contar", { p_item: it.id, p_lugar: "cafe", p_cant: Math.max(0, n - it.produ), p_registro: S.me }));
         closeSheet(); toast("Stock actualizado"); await loadAll(); render();
       } catch (err) { er.textContent = err.message; er.hidden = false; }
     };
@@ -1103,12 +1116,12 @@
     const cat = S.stab, ids = new Set(S.stock.filter((i) => catDe(i) === cat).map((i) => i.id));
     let q = sb.from("caja_stock_mov").select("*").order("created_at", { ascending: false }).limit(60);
     if (ids.size && ids.size < 150) q = q.in("item_id", [...ids]);
-    const r = fail(await q).filter((m) => ids.has(m.item_id) || !S.stock.some((i) => i.id === m.item_id) && cat === "mochi");
+    const r = fail(await q).filter((m) => m.motivo !== "traslado").filter((m) => ids.has(m.item_id) || !S.stock.some((i) => i.id === m.item_id) && cat === "mochi");
     const itm = (id) => S.stock.find((x) => x.id === id) || { id, nombre: "", cafe: 0, produ: 0 };
     const MOT = { produccion: "Producción", venta: "Venta", merma: "Merma", traslado: "Traslado", conteo: "Conteo", otro: "Otro" };
     const mot = (m, it) => (insDe(it) && m.motivo === "produccion" ? "Compra" : m.nota && m.motivo === "otro" ? m.nota : MOT[m.motivo]);
     openSheet(`<div class="sh"><h3>Últimos cambios · ${STABS.find((t) => t[0] === cat)[1]}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <div class="items">${r.map((m) => { const it = itm(m.item_id); return `<div class="it ${m.estado === "anulado" ? "done" : ""}"><span class="t"><b>${esc(nomDe(it))} · ${LUG[m.lugar]}</b><span>${esc(mot(m, it))} · ${esc(m.registro)} · ${cuando(m.created_at)}</span></span>
+      <div class="items">${r.map((m) => { const it = itm(m.item_id); return `<div class="it ${m.estado === "anulado" ? "done" : ""}"><span class="t"><b>${esc(nomDe(it))}</b><span>${esc(mot(m, it))} · ${esc(m.registro)} · ${cuando(m.created_at)}</span></span>
         <span class="a ${m.delta > 0 ? "pos" : "neg"}" style="font-weight:700">${m.delta > 0 ? "+" : "−"}${insDe(it) ? qty(Math.abs(m.delta), uDe(it)) : Math.abs(m.delta)}</span>
         ${m.estado === "activo" && !m.lote ? `<button class="linkbtn warn" data-sanul="${m.id}">Anular</button>` : ""}</div>`; }).join("") || `<p class="muted">Todavía no hay cambios.</p>`}</div>`);
   }
