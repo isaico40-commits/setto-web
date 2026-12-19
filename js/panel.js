@@ -1942,7 +1942,7 @@
           <button class="btn solid">Guardar</button></form>
         <form class="pcard" data-set="pagos"><b>Formas de pago</b>
           <label>Una por línea<textarea class="inp" name="pagos">${esc((S.pagos || []).join("\n"))}</textarea></label>
-          <label>Alias para transferencias<input class="inp" name="alias" maxlength="60" value="${esc(window.SettoMSG.transferencia(S).alias)}" placeholder="ej: setto.mdp"></label>
+          <label>Alias para transferencias<input class="inp" name="alias" maxlength="60" value="${esc(window.SettoMSG.transferencia(S).alias)}" placeholder="ej: setto.club"></label>
           <label>Titular de la cuenta (opcional)<input class="inp" name="titular" maxlength="80" value="${esc(window.SettoMSG.transferencia(S).titular)}"></label>
           <span class="hintp">Solo si el cliente elige una forma de pago con "transferencia": le mostramos alias, titular y total, y van en su primer mensaje de WhatsApp. Efectivo y tarjeta no cambian. Si borrás el alias, no se muestra nada.</span>
           <button class="btn solid">Guardar</button></form>

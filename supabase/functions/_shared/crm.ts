@@ -151,7 +151,7 @@ export function textoGift(g: { para: string | null; monto: number; token: string
   });
 }
 // datos de transferencia: settings.transferencia; mientras no se guarden valen estos (lo mismo en js/mensajes.js)
-export const TRANSF_DEF = { alias: "setto.mdp", titular: "Isaias Martin Garcia" };
+export const TRANSF_DEF = { alias: "setto.club", titular: "Isaias Martin Garcia" };
 export function transferencia(v: unknown) {
   const t = v && typeof v === "object" ? v as { alias?: string; titular?: string } : TRANSF_DEF;
   return { alias: String(t.alias || "").trim(), titular: String(t.titular || "").trim() };
