@@ -656,3 +656,7 @@ body.caja.consel{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 .sitem.ins .place{min-width:0}
 .sitem.ins .place .stp{gap:5px}
 .sitem.ins .place .stp button{min-width:0;padding:0 4px;font-size:.78rem}
+.places.uno,.sitem.ins .places.uno{grid-template-columns:1fr}
+.sitem.ins .places.uno .place{flex-direction:row;align-items:center}
+.sitem.ins .places.uno .place .stp{flex:0 0 auto}
+.sitem.ins .places.uno .place .stp button{flex:none;min-width:64px;height:38px}
