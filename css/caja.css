@@ -630,3 +630,29 @@ body.caja.consel{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 .saldo.itot.conp{flex-wrap:wrap;row-gap:2px}
 .saldo.itot.conp .c{flex-basis:100%;order:3;color:#ffffffcc}
 .rcorte{margin:2px 0 6px}.rcorte .more{font-size:.76rem;font-weight:600;color:var(--turquesa);background:none;border:0;padding:0;margin-left:4px;text-decoration:underline}
+
+/* Stock por pestañas: Mochis / Descartables / Materias primas */
+.stabs{margin-bottom:12px}
+.stabs button{font-size:.84rem}
+.stlow{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--coral);color:#fff;font-size:.68rem;font-weight:700;margin-left:2px;vertical-align:1px}
+.stsum{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.84rem;color:var(--ink-2);margin:0 0 12px}
+.stsum .neg{color:var(--coral)}
+.stsum small{font-size:.74rem}
+.stpend{background:var(--card);border:1.5px dashed color-mix(in srgb,var(--turquesa) 45%,transparent);border-radius:18px;padding:12px 14px;display:grid;gap:10px;margin-bottom:12px}
+.stpend .chips{max-height:132px;overflow:auto}
+.sitem.ins .place .n b{font-size:1.25rem;white-space:nowrap}
+.place .stp.wide button{width:auto;min-width:44px;padding:0 9px;border-radius:18px;font-size:.82rem;white-space:nowrap}
+.caja .stk::before{display:none}
+.stabs button{position:relative;min-width:0;line-height:1.15}
+.stabs .stlow{position:absolute;top:-6px;right:-2px;margin:0}
+.sitem.ins .place{flex-direction:column;align-items:stretch;gap:6px}
+.sitem.ins .place .stp{justify-content:space-between}
+.sitem.ins .place .stp button{flex:1}
+.useg{margin-top:-4px}
+.useg button{font-size:.8rem}
+@media (max-width:420px){.stabs button{font-size:.76rem;padding-left:2px;padding-right:2px}}
+.sitem.ins{min-width:0}
+.sitem.ins .places{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.sitem.ins .place{min-width:0}
+.sitem.ins .place .stp{gap:5px}
+.sitem.ins .place .stp button{min-width:0;padding:0 4px;font-size:.78rem}
