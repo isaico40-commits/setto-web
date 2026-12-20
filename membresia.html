@@ -65,6 +65,22 @@
   .mm-peds li.e-cancelado{opacity:.5}
   .mm-toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,30px);background:var(--ink);color:#fff;border-radius:16px;padding:12px 16px;font-size:.92rem;font-weight:600;opacity:0;transition:.25s;max-width:calc(100% - 32px);z-index:9;pointer-events:none}
   .mm-toast.on{opacity:1;transform:translate(-50%,0)}
+  /* celus angostos o con letra grande: nada se pasa del ancho de la pantalla */
+  html,body{overflow-x:hidden}
+  .mm,.mm-card,.mm-box,.mm-g,.mm-f{grid-template-columns:minmax(0,1fr);min-width:0}
+  .mm-row{grid-template-columns:minmax(0,1fr) auto}
+  .mm-f input,.mm-f select{width:100%;min-width:0;max-width:100%}
+  .mm-card,.mm-box,.mm-dir{overflow-wrap:anywhere}
+  .mm-btn{white-space:normal}
+  .mm-chips button{align-content:center}
+  @media (max-width:400px){
+    .mm{padding:16px 12px 40px;gap:14px}
+    .mm-card{padding:16px}
+    .mm h1{font-size:1.7rem}
+    .mm-saldo b{font-size:3.6rem}
+    .mm-chips{gap:6px}.mm-chips button{padding:8px 11px;font-size:.88rem}
+    .mm-q .mm-acts{flex-wrap:wrap}
+  }
 </style>
 </head>
 <body>
