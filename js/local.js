@@ -53,6 +53,7 @@
     cat: ls.get("setto-local-cat", "sets"),
     ticket: ls.get("setto-local-ticket", []), // borrador: sobrevive a un refresco sin querer
     nombre: "", nota: "", desc: 0, verDesc: false,
+    cod: null, // código de descuento: { code, phone, verTel, monto, titulo, error, loading, key }
     tel: "", card: null, wa: false, falta065: false, // Club: celular de la comanda que se está tickeando y su tarjeta
     sending: false, vistas: new Set(), club: {},
     arca: null, falta078: false, // factura electrónica (settings.arca, migración 078)
@@ -95,7 +96,8 @@
     return [l.bebida && find(l.bebida) ? "Bebida: " + find(l.bebida).nombre.trim() : "", l.leche && (lechePrecio(l.leche) > 0 || l.leche !== pri) ? l.leche : "", ...(l.sin || [])].filter(Boolean).join(" · ");
   };
   const subtotal = () => S.ticket.reduce((a, l) => a + precioLinea(l) * l.qty, 0);
-  const total = () => Math.max(0, subtotal() - (S.desc || 0));
+  const codMonto = () => (S.cod && !S.cod.error && !S.cod.loading ? Number(S.cod.monto) || 0 : 0);
+  const total = () => Math.max(0, subtotal() - codMonto() - (S.desc || 0));
   const unidades = () => S.ticket.reduce((a, l) => a + l.qty, 0);
   const keyDe = (l) => [l.id, l.tipo === "libre" ? l.nombre + "·" + l.precio : "", l.size || "", l.leche || "", (l.sin || []).join(","), l.bebida || "", (l.mochis || []).join(","), l.nota || ""].join("|");
 
@@ -291,6 +293,31 @@
       <p class="hintp">El precio y la foto de los productos de la web se cambian en el Panel → Carta.</p>`);
     $("#sheet").dataset.pk = it.k;
   }
+  /* ---------- código de descuento (el mismo de Panel → Campañas; la base hace la cuenta con local_codigo_ver) ---------- */
+  function codHtml() {
+    const K = S.cod;
+    if (!K) return `<button class="linkbtn" data-cod>+ Código de descuento</button>`;
+    if (K.ok) return `<div class="tk-cod ok"><span><b>Código ${esc(K.code)}</b>${K.titulo ? ` · ${esc(K.titulo)}` : ""}${K.phone ? `<small>${esc(K.phone)}</small>` : ""}</span><b class="num">${K.loading ? "…" : K.error ? "" : "−" + money(K.monto)}</b><button class="linkbtn" data-nocod>Quitar</button>${K.error ? `<p class="err">${esc(K.error)}</p>` : ""}</div>`;
+    return `<div class="tk-cod"><div class="tk-codin"><input class="inp" id="tkCod" placeholder="Código (ej. SETTO-K7QM)" maxlength="20" autocomplete="off" autocapitalize="characters" value="${esc(K.code || "")}">
+      ${K.verTel ? `<input class="inp num" id="tkCodTel" inputmode="tel" placeholder="Celular del cliente" maxlength="20" autocomplete="off" value="${esc(K.phone || "")}">` : ""}
+      <button class="btn sm solid" data-codok ${K.loading ? "disabled" : ""}>${K.loading ? "…" : "Aplicar"}</button><button class="linkbtn" data-nocod>Cancelar</button></div>
+      ${K.error ? `<p class="err">${esc(K.error)}</p>` : ""}</div>`;
+  }
+  const codKey = () => JSON.stringify(lineasParaBase());
+  async function verCodigo() {
+    const K = S.cod; if (!K || !K.code) return;
+    if (!S.ticket.length) { K.loading = false; K.error = "Primero cargá los productos"; return redrawTicket(); }
+    const key = codKey(); K.loading = true; K.key = key; redrawTicket();
+    try {
+      const r = fail(await sb.rpc("local_codigo_ver", { p_items: lineasParaBase(), p_codigo: K.code, p_phone: K.phone || (telOk(S.tel) ? S.tel : null) }));
+      if (S.cod !== K || K.key !== key) return; // cambió algo mientras tanto
+      K.loading = false;
+      if (r.error) { K.error = r.error; if (r.personal) K.verTel = true; }
+      else { K.ok = true; K.error = ""; K.code = r.code; K.titulo = r.titulo; K.monto = Number(r.monto) || 0; K.phone = r.phone || K.phone || ""; }
+      const max = Math.max(0, subtotal() - codMonto()); if (S.desc > max) S.desc = max;
+    } catch (e) { if (S.cod !== K) return; K.loading = false; K.error = /local_codigo_ver/.test(e.message || "") ? "Falta correr la migración 077 en Supabase" : e.message; }
+    redrawTicket();
+  }
   async function moverA(k, cat) {
     const cfg = catsCfg(); cfg.asign = Object.assign({}, cfg.asign, { [k]: cat });
     return guardarCats(cfg);
@@ -322,8 +349,9 @@
       <div class="tk-f">
         <div class="tk-in"><input class="inp" id="tkNombre" placeholder="Nombre (opcional)" maxlength="40" value="${esc(S.nombre)}" autocomplete="off"><input class="inp" id="tkNota" placeholder="Nota del pedido" maxlength="200" value="${esc(S.nota)}" autocomplete="off"></div>
         <div class="tk-club"><input class="inp" id="tkTel" type="tel" inputmode="tel" placeholder="Celular · Setto Club (opcional)" maxlength="20" value="${esc(S.tel)}" autocomplete="off"><div id="tkCard">${clubHtml()}</div></div>
+        ${codHtml()}
         ${S.verDesc ? `<label class="tk-desc">Descuento $<input class="inp num" id="tkDesc" inputmode="numeric" value="${S.desc || ""}" placeholder="0"><button class="linkbtn" data-nodesc>Quitar</button></label>` : `<button class="linkbtn" data-desc>+ Descuento</button>`}
-        <div class="tk-tot">${S.desc ? `<span>Subtotal <s class="num">${money(subtotal())}</s></span>` : ""}<span>Total</span><b class="num" id="tkTotal">${money(total())}</b></div>
+        <div class="tk-tot">${S.desc || codMonto() ? `<span>Subtotal <s class="num">${money(subtotal())}</s></span>` : ""}<span>Total</span><b class="num" id="tkTotal">${money(total())}</b></div>
         <div class="tk-acts"><button class="btn solid big" data-cobrar ${S.sending ? "disabled" : ""}>Cobrar <span class="num">${money(total())}</span></button>
         <button class="btn" data-sincobrar ${S.sending ? "disabled" : ""}>Guardar sin cobrar</button></div>
       </div>`;
@@ -402,6 +430,7 @@
 
   function redrawTicket() {
     const tk = $("#tk"); if (!tk) return;
+    if (S.cod && S.cod.ok && !S.cod.loading && S.cod.key !== codKey()) { if (S.ticket.length) return verCodigo(); S.cod.error = "Primero cargá los productos"; }
     const a = document.activeElement && document.activeElement.id; tk.innerHTML = ticketHtml();
     if (a && $("#" + a)) { const el = $("#" + a); el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) {} }
     const mini = $("[data-tkopen]"); if (mini) { mini.hidden = !S.ticket.length; mini.innerHTML = `<span><b class="num">${unidades()}</b> ${unidades() === 1 ? "producto" : "productos"}</span><b class="num">${money(total())}</b><span>Ver comanda ›</span>`; }
@@ -521,14 +550,14 @@
     if (S.sending || !S.ticket.length || !needMe()) return;
     S.sending = true; redrawTicket(); if (C) drawCobro();
     try {
-      let c = fail(await sb.rpc("local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, p_pago: pago || null, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
+      let c = fail(await sb.rpc("local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, p_pago: pago || null, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || (telOk(S.tel) ? S.tel : null) } : {}) }));
       if (pago) ls.set("setto-local-pago", pago);
       const fact = C ? C.facturar : arcaDef();
       if (pago && arcaOn() && c.facturar != null && c.facturar !== fact) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: fact })); } catch (_) {} }
       // Club: la comanda ya salió; si falla el sello, no se frena nada y se puede sumar después desde "Hoy"
       let club = null, clubErr = "";
       if (telOk(S.tel) && !S.falta065) { try { club = await anotarClub(c, S.tel, S.wa); c = club.comanda; } catch (err) { clubErr = err.message; } }
-      S.ticket = []; S.nombre = ""; S.nota = ""; S.desc = 0; S.verDesc = false; S.tel = ""; S.card = null; S.wa = false; guardarTicket();
+      S.ticket = []; S.nombre = ""; S.nota = ""; S.desc = 0; S.verDesc = false; S.tel = ""; S.card = null; S.wa = false; S.cod = null; guardarTicket();
       S.comandas = [c, ...S.comandas.filter((x) => x.id !== c.id)];
       closeSheet(); document.body.classList.remove("tk-on");
       S.sending = false; render();
@@ -612,7 +641,8 @@
     openSheet(`<div class="sh"><h3>Comanda #${c.numero}${c.nombre ? " · " + esc(c.nombre) : ""}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
       <p class="muted">${hora(c.created_at)} · cargó ${esc(c.registro)}${c.estado === "anulada" ? ` · anulada por ${esc(c.anulada_por || "")}: ${esc(c.anulada_motivo || "")}` : ""}</p>
       <ul class="tk-lines ro">${(c.items || []).map((i) => `<li><span class="tl-main"><b>${i.qty}× ${esc(i.nombre)}${i.size ? ` <small>${esc(i.size)}</small>` : ""}</b>${i.detalle ? `<span>${esc(i.detalle)}</span>` : ""}${i.nota ? `<em>“${esc(i.nota)}”</em>` : ""}</span><span class="tl-p num">${money(i.subtotal)}</span></li>`).join("")}
-        ${c.descuento ? `<li><span class="tl-main"><b>Descuento</b></span><span class="tl-p num">−${money(c.descuento)}</span></li>` : ""}</ul>
+        ${c.codigo_monto ? `<li><span class="tl-main"><b>Código ${esc(c.codigo || "")}</b></span><span class="tl-p num">−${money(c.codigo_monto)}</span></li>` : ""}
+        ${c.descuento - (c.codigo_monto || 0) > 0 ? `<li><span class="tl-main"><b>Descuento</b></span><span class="tl-p num">−${money(c.descuento - (c.codigo_monto || 0))}</span></li>` : ""}</ul>
       ${c.nota ? `<p class="bnota">“${esc(c.nota)}”</p>` : ""}
       <div class="tk-tot"><span>Total</span><b class="num">${money(c.total)}</b></div>
       ${clubComandaHtml(c)}
@@ -698,7 +728,8 @@
   function ticketClienteHtml(c) {
     return `<div class="pt"><div class="pt-logo">SETTO</div><div class="pt-m">${new Date(c.created_at).toLocaleDateString("es-AR", { timeZone: TZ })} ${hora(c.created_at)} · Comanda #${c.numero}</div><hr>
       ${(c.items || []).map((i) => `<div class="pt-r"><span>${i.qty}× ${esc(i.nombre)}${i.size ? " " + esc(i.size) : ""}</span><span>${money(i.subtotal)}</span></div>`).join("")}
-      ${c.descuento ? `<div class="pt-r"><span>Descuento</span><span>−${money(c.descuento)}</span></div>` : ""}<hr>
+      ${c.codigo_monto ? `<div class="pt-r"><span>Código ${esc(c.codigo || "")}</span><span>−${money(c.codigo_monto)}</span></div>` : ""}
+      ${c.descuento - (c.codigo_monto || 0) > 0 ? `<div class="pt-r"><span>Descuento</span><span>−${money(c.descuento - (c.codigo_monto || 0))}</span></div>` : ""}<hr>
       <div class="pt-r pt-t"><span>TOTAL</span><span>${money(c.total)}</span></div>${c.pagado ? `<div class="pt-r"><span>${esc(c.pago || "")}</span><span></span></div>` : ""}
       ${c.paga_con ? `<div class="pt-r"><span>Pagó con</span><span>${money(c.paga_con)}</span></div><div class="pt-r"><span>Vuelto</span><span>${money(c.paga_con - c.total)}</span></div>` : ""}
       ${c.sellos ? `<hr><div class="pt-m">Setto Club: sumaste ${c.sellos} sello${c.sellos === 1 ? "" : "s"} · ${ult4(c.phone)}</div>` : ""}
@@ -842,8 +873,10 @@
     const t = e.target;
     if (t.id === "tkNombre") S.nombre = t.value;
     else if (t.id === "tkNota") S.nota = t.value;
+    else if (t.id === "tkCod" && S.cod) { S.cod.code = t.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""); if (t.value !== S.cod.code) t.value = S.cod.code; }
+    else if (t.id === "tkCodTel" && S.cod) S.cod.phone = t.value;
     else if (t.id === "tkTel") { const antes = telDig(S.tel); S.tel = t.value; if (telDig(S.tel) !== antes) { S.wa = false; buscarTarjeta(); } }
-    else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, subtotal()); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml(); }
+    else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, Math.max(0, subtotal() - codMonto())); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml(); }
     else if (t.dataset && t.dataset.kname != null && K) { const c = K.cats[+t.dataset.kname]; if (c) c.nombre = t.value; }
     else if (t.id === "nTel") clubNuevoBuscar();
     else if (t.id === "oNota" && O) O.nota = t.value;
@@ -860,6 +893,7 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#sheet").hidden && $("#sheet [data-close]")) closeSheet();
     if (e.key === "Enter" && ["lNom", "lPre", "lNota"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-lok]"); if (b && !b.disabled) b.click(); return; }
+    if (e.key === "Enter" && ["tkCod", "tkCodTel"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-codok]"); if (b && !b.disabled) b.click(); return; }
     if (e.key === "Enter" && e.target.id === "kNueva") { e.preventDefault(); const b = $("[data-kadd]"); if (b) b.click(); return; }
     if (e.key === "Enter" && e.target.id === "cTel") { e.preventDefault(); const b = $("[data-clubc]"); if (b && !b.disabled) b.click(); return; }
     if (e.key === "Enter" && e.target.id === "cCon") { e.preventDefault(); const b = $("[data-cobok]"); if (b && !b.disabled) b.click(); }
@@ -936,11 +970,15 @@
     if (d.clubok !== undefined) return clubNuevoGuardar(b);
     if (d.edit) { const l = S.ticket[+d.edit]; if (l && l.tipo) return abrirLibre(+d.edit, null); const p = l && find(l.id); if (p) abrirOpciones(p, +d.edit); return; }
     if (d.q) { const [i, n] = d.q.split(":").map(Number); const l = S.ticket[i]; if (!l) return; l.qty += n; if (l.qty <= 0) S.ticket.splice(i, 1); else l.qty = Math.min(50, l.qty); guardarTicket(); return redrawTicket(); }
-    if (d.tkclear !== undefined) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Vaciar? Tocá de nuevo"; return; } S.ticket = []; S.desc = 0; S.verDesc = false; S.nombre = ""; S.nota = ""; guardarTicket(); return redrawTicket(); }
+    if (d.tkclear !== undefined) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Vaciar? Tocá de nuevo"; return; } S.ticket = []; S.desc = 0; S.verDesc = false; S.cod = null; S.nombre = ""; S.nota = ""; guardarTicket(); return redrawTicket(); }
+    if (d.cod !== undefined) { S.cod = { code: "", phone: "", verTel: false }; redrawTicket(); const i = $("#tkCod"); if (i) i.focus(); return; }
+    if (d.nocod !== undefined) { S.cod = null; return redrawTicket(); }
+    if (d.codok !== undefined) { if (!S.cod || !S.cod.code) { const i = $("#tkCod"); if (i) i.focus(); return; } return verCodigo(); }
     if (d.desc !== undefined) { S.verDesc = true; redrawTicket(); const i = $("#tkDesc"); if (i) i.focus(); return; }
     if (d.nodesc !== undefined) { S.verDesc = false; S.desc = 0; return redrawTicket(); }
     if (d.tkopen !== undefined) { document.body.classList.add("tk-on"); return; }
     if (d.tkclose !== undefined) { document.body.classList.remove("tk-on"); return; }
+    if ((d.cobrar !== undefined || d.sincobrar !== undefined) && S.cod && (!S.cod.ok || S.cod.error || S.cod.loading)) { toast(S.cod.loading ? "Esperá, estoy revisando el código" : "Aplicá o quitá el código antes de seguir"); return; }
     if (d.cobrar !== undefined) { if (!S.ticket.length || !needMe()) return; return cobrarSheet(null); }
     if (d.sincobrar !== undefined) return enviar(null, null);
     /* opciones */
