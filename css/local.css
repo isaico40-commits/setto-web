@@ -326,3 +326,5 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .mbe-d .mbe-n{color:var(--ink);font-weight:600}
 .mbe-d em{display:block;font-size:.86rem;color:#8a4b2e;font-weight:600}
 .mbe-b{display:flex;gap:8px;align-items:center}
+
+.mqr{width:200px;max-width:70%;justify-self:center;background:#fff;padding:6px;border-radius:12px;border:1px solid rgba(0,0,0,.08)}.mqr svg{display:block;width:100%;height:auto}

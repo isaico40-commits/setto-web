@@ -962,6 +962,10 @@
     if (S.view === "membresias") vMembresias();
     if (!$("#sheet").hidden && $("#sheet").dataset.mid === id) mDetalleSheet(id);
   }
+  function mQr(url) {
+    if (typeof window.qrcode !== "function") return "";
+    try { const q = window.qrcode(0, "M"); q.addData(url); q.make(); return `<div class="mqr" role="img" aria-label="Código QR del link de su membresía">${q.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>`; } catch (_) { return ""; }
+  }
   function mDetalleSheet(id) {
     const m = M.miembros.find((x) => x.id === id); if (!m) return;
     const usos = (m.usos || []).slice(0, 12), link = linkMembresia(m);
@@ -970,8 +974,9 @@
       <p><b>${esc(m.plan_nombre)}</b> · celular ${ult4(m.phone)} · le ${m.saldo === 1 ? "queda" : "quedan"} <b class="num">${m.saldo}</b> de ${m.combos}<br><span class="muted">Del ${esc(fechaCorta(m.desde))} al ${esc(fechaCorta(m.hasta))}${m.pausas ? " · ya usó la pausa" : ""}</span></p>
       ${m.vigente && m.saldo > 0 ? `<div class="oadd sz"><button class="btn solid" data-musar="${m.id}:1"><b>Usar 1</b></button><button class="btn" data-musar="${m.id}:2" ${m.saldo < 2 ? "disabled" : ""}><b>Usar 2</b></button></div>` : ""}
       <div class="og"><span class="eyebrow">Link de su membresía</span>
+        ${mQr(link)}
         <div class="chips"><button data-mcopy="${esc(link)}">Copiar link</button><a class="btn" href="https://wa.me/${esc(m.phone)}?text=${encodeURIComponent(waTxt)}" target="_blank" rel="noopener">Mandárselo por WhatsApp</a></div>
-        <p class="hintp">Con ese link ve su saldo, el vencimiento y cada combo que usó.</p></div>
+        <p class="hintp">Que escanee el QR con la cámara: se abre su membresía y queda guardada en ese celu. Ahí ve su saldo, el vencimiento y cada combo que usó.</p></div>
       ${M.falta081 ? "" : `<div class="og"><span class="eyebrow">Envíos</span><div class="og lpf"><label class="f">Dirección<input class="inp" id="mdDir" maxlength="120" value="${esc(m.direccion || "")}" placeholder="Calle, número y local"></label>
         <label class="f">Horario habitual<select class="inp" id="mdHor">${horasOpts(m.horario || "")}</select></label></div><button class="btn sm" data-mdatos="${m.id}">Guardar dirección y horario</button></div>`}
       <div class="og"><span class="eyebrow">Usos</span>${usos.length ? `<ul class="mb-usos">${usos.map((u) => `<li class="${u.deshecho ? "anul" : ""}"><span class="num">${new Date(u.at).toLocaleString("es-AR", { timeZone: TZ, day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</span><b class="num">${u.cantidad}</b><span>${u.canal === "envio" ? "Envío" : "Mostrador"} · ${esc(u.quien)}${u.deshecho ? " · deshecho" : ""}</span>${!u.deshecho && new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(u.at)) === hoy() ? `<button class="linkbtn" data-mdesh="${u.id}">Deshacer</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted">Todavía no usó ningún combo.</p>`}</div>
