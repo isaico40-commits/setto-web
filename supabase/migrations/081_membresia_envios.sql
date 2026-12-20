@@ -148,7 +148,8 @@ begin
     'combo', (select value->>'combo' from settings where key = 'membresias'),
     'direccion', m.direccion, 'horario', m.horario,
     'envios', jsonb_build_object('activo', coalesce((c->>'activo')::boolean, true), 'zona', c->>'zona',
-                 'cancelar', coalesce((c->>'cancelar')::int, 15), 'desde', c->>'desde', 'hasta', c->>'hasta'),
+                 'cancelar', coalesce((c->>'cancelar')::int, 15), 'desde', c->>'desde', 'hasta', c->>'hasta',
+                 'dias_semana', coalesce(c->'dias', '[1,2,3,4,5]'::jsonb)),
     'bebidas', jsonb_build_array('Cortado', 'Espresso', 'Latte', 'Lágrima'),
     'dias', case when m.estado = 'activa' and m.combos > m.usados then membresia_dias(m.id) else '[]'::jsonb end,
     'pedidos', coalesce((select jsonb_agg(membresia_pedido_json(p) order by p.dia desc, p.hora desc)
