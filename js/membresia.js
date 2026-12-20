@@ -25,6 +25,7 @@
   const clean = (m) => String(m || "").replace(/^.*?ERROR:\s*/, "").replace(/\s*CONTEXT:.*$/s, "");
 
   let M = null; // lo que devuelve membresia_ver
+  let WA = ""; // WhatsApp de Setto (settings.whatsapp), para pedir la renovación
   const P = { dia: null, hora: null, cant: 1, bebida: "", nota: "", editDir: false, sending: false, qBeb: "", qOtra: false, iosAyuda: false };
   let toastT;
   function toast(t) { let el = document.getElementById("mmToast"); if (!el) { el = document.createElement("div"); el.id = "mmToast"; el.className = "mm-toast"; el.setAttribute("role", "status"); document.body.appendChild(el); } el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 3200); }
@@ -33,7 +34,22 @@
     const r = await sb.rpc("membresia_ver", { p_token: token });
     if (r.error) return nada("No pudimos cargar tu membresía");
     if (!r.data) return nada("No encontramos tu membresía");
-    M = r.data; dibujar();
+    M = r.data;
+    if (!WA) { try { const w = await sb.from("settings").select("value").eq("key", "whatsapp").maybeSingle(); WA = String((w.data && w.data.value) || "").replace(/\D/g, ""); } catch (_) {} }
+    dibujar();
+  }
+  // Por renovar: le quedan 2 o menos, vence en 2 días o menos, o ya terminó (y no tiene otra cargada)
+  function renovarHtml(m, anulada, vencida) {
+    if (anulada || m.siguiente) return "";
+    const dias = Math.round((Date.parse(m.hasta + "T12:00:00Z") - Date.parse(m.hoy + "T12:00:00Z")) / 864e5);
+    const fin = vencida || m.saldo <= 0;
+    if (!fin && m.saldo > 2 && dias > 2) return "";
+    const tit = fin ? "Se terminó tu membresía" : m.saldo <= 2 ? `Te ${m.saldo === 1 ? "queda 1 combo" : "quedan 2 combos"}` : dias === 0 ? "Tu membresía vence hoy" : dias === 1 ? "Tu membresía vence mañana" : `Tu membresía vence el ${fecha(m.hasta)}`;
+    const txt = fin ? "¿Seguimos? Escribinos y te la renovamos." : "Escribinos y te la renovamos. La nueva arranca cuando termine esta, así no perdés ningún combo.";
+    const msg = `Hola! Soy ${m.nombre || ""}, quiero renovar mi membresía ${m.plan} de Setto (celular terminado en ${m.tel}).`.replace(/\s+/g, " ");
+    return `<div class="mm-card mm-ren"><h2>${esc(tit)}</h2><p>${esc(txt)}</p>
+      ${WA ? `<a class="mm-btn" href="https://wa.me/${WA}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Renovar por WhatsApp</a>` : ""}
+      <p class="muted">${WA ? "O pedila cuando pases por el local." : "Pedila cuando pases por el local."}</p></div>`;
   }
   async function llamar(fn, args, ok) {
     P.sending = true; dibujar();
@@ -187,6 +203,7 @@
         <div class="mm-dots" aria-hidden="true">${Array.from({ length: m.combos }, (_, i) => `<i class="${i < m.saldo ? "on" : ""}"></i>`).join("")}</div>
         <span class="mm-est${est[1] ? " off" : ""}">${esc(est[0])}</span>
       </div>
+      ${renovarHtml(m, anulada, vencida)}
       ${puedeEnvio ? (!m.direccion || P.editDir ? datosHtml() : habitualHtml() + preguntaHtml() + pedirHtml()) : ""}
       ${pedidosHtml()}
       ${m.combo ? `<div class="mm-box"><b>Cada combo</b><span>${esc(m.combo)}</span></div>` : ""}
