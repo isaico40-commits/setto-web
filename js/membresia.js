@@ -73,7 +73,7 @@
   }
   function datosHtml() {
     const e = M.envios || {};
-    return `<div class="mm-card mm-ped"><h2>${M.direccion ? "Cambiar dirección" : "¿A dónde te lo llevamos?"}</h2>
+    return `<div class="mm-card mm-ped"><h2>${M.direccion ? "Cambiar pedido habitual" : "¿A dónde te lo llevamos?"}</h2>
       <label class="mm-f">Dirección<input id="mmDir" maxlength="120" autocomplete="street-address" placeholder="Calle, número y local u oficina" value="${esc(M.direccion || "")}"></label>
       ${e.zona ? `<p class="hint">Envíos: ${esc(e.zona)}.</p>` : ""}
       <label class="mm-f">Tu horario habitual (opcional)<select id="mmHor">${horariosOpts(M.horario || "")}</select></label>
@@ -87,7 +87,7 @@
     const abiertas = horasDelDia().filter((f) => f.abierta); // solo turnos que todavía no pasaron
     const listo = P.dia && P.hora && P.bebida && P.cant <= M.saldo;
     return `<div class="mm-card mm-ped"><h2>Pedí con envío</h2>
-      <p class="mm-dir">Te lo llevamos a <b>${esc(M.direccion)}</b> <button class="mm-link" data-editdir>Cambiar</button></p>
+      <p class="mm-dir">Te lo llevamos a <b>${esc(M.direccion)}</b>.</p>
       <div class="mm-g"><span class="eyebrow">Día</span><div class="mm-chips">${hoyChip()}${dias.map((d) => `<button data-dia="${d.dia}" aria-pressed="${d.dia === P.dia}">${esc(diaCorto(d.dia))}</button>`).join("")}</div></div>
       <label class="mm-f mm-hora"><span class="eyebrow">Horario</span>${abiertas.length ? `<select id="mmHora">${abiertas.map((f) => { const ok = f.libre >= P.cant; return `<option value="${f.hora}" ${f.hora === P.hora ? "selected" : ""} ${ok ? "" : "disabled"}>${f.hora} a ${masQuince(f.hora)}${ok ? "" : " · lleno"}${f.hora === M.horario ? " · tu horario" : ""}</option>`; }).join("")}</select>` : `<p class="muted">No quedan horarios para este día.</p>`}</label>
       <div class="mm-g"><span class="eyebrow">Bebida</span><div class="mm-chips">${(M.bebidas || []).map((b) => `<button data-beb="${esc(b)}" aria-pressed="${b === P.bebida}">${esc(b)}</button>`).join("")}</div></div>
@@ -119,15 +119,27 @@
     try { pushSub = pushSub && localStorage.getItem("setto-mm-push") === pushSub.endpoint ? pushSub : null; } catch (_) {}
     dibujar();
   }
+  // aviso diario: va dentro de "Tu pedido habitual"
   function avisosHtml() {
-    if (!M.horario) return `<div class="mm-box"><b>Avisos</b><span>Elegí tu horario habitual y te avisamos 30 min antes para confirmar tu café.</span><button class="mm-link" data-editdir>Elegir horario</button></div>`;
+    const fila = (t, extra = "") => `<div class="mm-av">${t}${extra}</div>`;
+    if (!M.horario) return fila(`<span>Elegí un horario habitual y te avisamos 30 min antes para confirmar tu café.</span>`);
     if (!pushOk()) {
       if (!esIOS || instalada) return "";
-      return `<div class="mm-box"><b>Avisos en iPhone</b>${P.iosAyuda ? `<span>Tocá <b>Compartir</b> en Safari, elegí <b>Agregar a inicio</b> y abrí Setto desde ese ícono. Ahí activás los avisos (iOS 16.4 o más nuevo).</span>` : `<span>Para recibir el aviso de las ${esc(M.horario)} necesitás agregar esta página a tu inicio.</span><button class="mm-link" data-iosayuda>Cómo hacerlo</button>`}</div>`;
+      return fila(P.iosAyuda ? `<span>En iPhone: tocá <b>Compartir</b> en Safari, elegí <b>Agregar a inicio</b> y abrí Setto desde ese ícono. Ahí activás el aviso (iOS 16.4 o más nuevo).</span>` : `<span>Para recibir el aviso en iPhone necesitás agregar esta página a tu inicio.</span>`, P.iosAyuda ? "" : `<button class="mm-link" data-iosayuda>Cómo hacerlo</button>`);
     }
-    if (Notification.permission === "denied") return `<div class="mm-box"><b>Avisos bloqueados</b><span>Si querés el aviso diario, activá las notificaciones de Setto en los ajustes del navegador.</span></div>`;
-    if (pushSub) return `<div class="mm-box"><b>🔔 Avisos activados</b><span>Todos los días de envío, a las ${esc(menosMedia(M.horario))}, te preguntamos si querés tu café de las ${esc(M.horario)}.</span><button class="mm-link" data-pushoff>Desactivar</button></div>`;
-    return `<div class="mm-box"><b>Avisos</b><span>Te avisamos a las ${esc(menosMedia(M.horario))} y confirmás tu café de las ${esc(M.horario)} con un toque. Sin respuesta, no se prepara nada.</span><button class="mm-btn" data-pushon ${P.sending ? "disabled" : ""}>🔔 Activar avisos</button></div>`;
+    if (Notification.permission === "denied") return fila(`<span>🔕 Bloqueaste las notificaciones de Setto. Activalas en los ajustes del navegador para recibir el aviso.</span>`);
+    if (pushSub) return fila(`<span>🔔 Aviso a las <b>${esc(menosMedia(M.horario))}</b> para confirmar con un toque.</span>`, `<button class="mm-link" data-pushoff>Desactivar</button>`);
+    return fila(`<span>Te avisamos a las <b>${esc(menosMedia(M.horario))}</b> y confirmás con un toque. Sin respuesta, no se prepara nada.</span>`, `<button class="mm-btn" data-pushon ${P.sending ? "disabled" : ""}>🔔 Activar aviso</button>`);
+  }
+  function habitualHtml() {
+    return `<div class="mm-card mm-hab"><h2>Tu pedido habitual</h2>
+      <dl class="mm-dl">
+        <div><dt>Dirección</dt><dd>${esc(M.direccion)}</dd></div>
+        <div><dt>Horario</dt><dd>${M.horario ? `${esc(M.horario)} a ${esc(masQuince(M.horario))}` : `<span class="muted">Sin horario fijo</span>`}</dd></div>
+        <div><dt>Bebida</dt><dd>${esc(M.bebida || "Cortado")} + medialuna</dd></div>
+      </dl>
+      ${avisosHtml()}
+      <button class="mm-btn ghost" data-editdir>Cambiar pedido habitual</button></div>`;
   }
   const menosMedia = (h) => { const [a, b] = String(h).split(":").map(Number), t = (a * 60 + b - 30 + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
   async function activarPush() {
@@ -175,10 +187,8 @@
         <div class="mm-dots" aria-hidden="true">${Array.from({ length: m.combos }, (_, i) => `<i class="${i < m.saldo ? "on" : ""}"></i>`).join("")}</div>
         <span class="mm-est${est[1] ? " off" : ""}">${esc(est[0])}</span>
       </div>
-      ${puedeEnvio && !P.editDir ? preguntaHtml() : ""}
-      ${puedeEnvio ? (!m.direccion || P.editDir ? datosHtml() : pedirHtml()) : ""}
+      ${puedeEnvio ? (!m.direccion || P.editDir ? datosHtml() : habitualHtml() + preguntaHtml() + pedirHtml()) : ""}
       ${pedidosHtml()}
-      ${puedeEnvio && m.direccion && !P.editDir ? avisosHtml() : ""}
       ${m.combo ? `<div class="mm-box"><b>Cada combo</b><span>${esc(m.combo)}</span></div>` : ""}
       ${!anulada && !vencida ? `<div class="mm-box"><span>Podés pasar por el local a retirar tu promo.</span></div>` : ""}
       ${m.siguiente ? `<div class="mm-box"><b>Ya renovaste</b><span>Tu próxima membresía ${esc(m.siguiente.plan)} (${m.siguiente.combos} combos) arranca el ${esc(fecha(m.siguiente.desde, true))}.</span><a class="btnl" href="membresia.html?m=${encodeURIComponent(m.siguiente.token)}">Ver la próxima</a></div>` : ""}

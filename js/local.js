@@ -35,7 +35,7 @@
   const fail = (r) => { if (r.error) throw new Error(clean(r.error.message)); return r.data; };
   const parseMoney = (s) => { const t = String(s || "").replace(/[^\d]/g, ""); return t ? parseInt(t, 10) : NaN; };
   let toastT;
-  const toast = (m) => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600); };
+  const toast = (m, ms = 2600) => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ms); };
   // fotos chicas: en setto.com.ar y en los previews pasan por el optimizador de Vercel (igual que la web)
   const OPT = /(^|\.)setto\.com\.ar$|\.vercel\.app$/.test(location.hostname);
   const IMG = (u) => (OPT && /\.(webp|png|jpe?g)$/i.test(u) && (u.indexOf(cfg.supabaseUrl + "/storage/v1/object/public/") === 0 || /^\/?img\//.test(u)) ? "/_vercel/image?url=" + encodeURIComponent(/^img\//.test(u) ? "/" + u : u) + "&w=256&q=75" : u);
@@ -857,7 +857,7 @@
 
   /* ---------- MEMBRESÍAS (migración 080): alta cobrada, saldo y uso en el mostrador ----------
      Sin QR ni tarjeta: se busca al miembro por nombre o celular y se toca "Usar 1". La base valida saldo, fechas y cupo. */
-  const M = { cfg: null, miembros: [], ocupados: 0, q: "", cargado: false, falta080: false, error: "", env: null, envDia: 0, falta081: false };
+  const M = { cfg: null, miembros: [], ocupados: 0, q: "", cargado: false, falta080: false, error: "", env: null, envDia: 0, falta081: false, cancelYo: new Set() };
   let MA = null; // hoja de alta
   const es080 = (m) => /membresia/i.test(m || "") && /does not exist|no existe|schema cache|Could not find/i.test(m || "");
   const fechaCorta = (d) => { if (!d) return ""; const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number); return ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay()] + ` ${dd}/${m}`; };
@@ -882,9 +882,16 @@
     const r = await sb.rpc("membresia_envios", { p_dia: diaMas(M.envDia) });
     if (r.error) { if (/membresia_envios/.test(r.error.message || "")) M.falta081 = true; M.env = null; return; }
     M.falta081 = false;
-    const antes = new Set(((M.env || {}).pedidos || []).map((p) => p.id)), primera = !M.env;
+    const previo = M.env, antes = new Map(((previo || {}).pedidos || []).map((p) => [p.id, p.estado]));
     M.env = r.data;
-    if (!primera && M.envDia === 0 && S.view === "membresias" && M.env.pedidos.some((p) => p.estado === "pendiente" && !antes.has(p.id))) { ding(); toast("Llegó un pedido de membresía"); }
+    // avisos en el Local (en cualquier pestaña): pedido nuevo o cancelado por el cliente, del día que se está mirando
+    if (previo && previo.dia === M.env.dia) {
+      const cuando = M.envDia === 0 ? "" : " para mañana", quien = (p) => (p.nombre || "").split(" ")[0] || "Un miembro";
+      const nuevos = M.env.pedidos.filter((p) => p.estado === "pendiente" && !antes.has(p.id));
+      const cancel = M.env.pedidos.filter((p) => p.estado === "cancelado" && antes.get(p.id) === "pendiente" && !M.cancelYo.has(p.id));
+      if (nuevos.length) { ding(); toast(nuevos.length === 1 ? `☕ ${quien(nuevos[0])} pidió ${nuevos[0].cantidad} combo${nuevos[0].cantidad === 1 ? "" : "s"}${cuando} a las ${nuevos[0].hora}` : `☕ ${nuevos.length} pedidos de membresía nuevos${cuando}`, 8000); }
+      if (cancel.length) { ding(); setTimeout(ding, 250); toast(cancel.length === 1 ? `❌ ${quien(cancel[0])} canceló su pedido${cuando} de las ${cancel[0].hora}` : `❌ ${cancel.length} pedidos de membresía cancelados${cuando}`, 10000); }
+    }
     const n = $('[data-n="membresias"]'), pend = M.envDia === 0 ? M.env.pedidos.filter((p) => p.estado === "pendiente").reduce((a, p) => a + p.cantidad, 0) : 0;
     if (n && M.envDia === 0) { n.textContent = pend; n.hidden = !pend; n.title = `${pend} combo${pend === 1 ? "" : "s"} para enviar hoy`; }
   }
@@ -1195,7 +1202,7 @@
     }
     if (d.menvdia) { M.envDia = +d.menvdia; await loadEnvios(); return vMembresias(); }
     if (d.mentregar) { b.disabled = true; try { fail(await sb.rpc("membresia_entregar", { p_id: d.mentregar, p_quien: S.me })); await loadEnvios(); } catch (err) { toast(err.message); } return vMembresias(); }
-    if (d.mpcancel) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Cancelar? El combo vuelve a su saldo"; return; } b.disabled = true; try { fail(await sb.rpc("membresia_pedido_cancelar", { p_id: d.mpcancel, p_quien: S.me })); toast("Pedido cancelado · el combo volvió al saldo"); await loadMembresias(); } catch (err) { toast(err.message); } return vMembresias(); }
+    if (d.mpcancel) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Cancelar? El combo vuelve a su saldo"; return; } b.disabled = true; try { M.cancelYo.add(d.mpcancel); fail(await sb.rpc("membresia_pedido_cancelar", { p_id: d.mpcancel, p_quien: S.me })); toast("Pedido cancelado · el combo volvió al saldo"); await loadMembresias(); } catch (err) { toast(err.message); } return vMembresias(); }
     if (d.mdatos) { b.disabled = true; try { const m = fail(await sb.rpc("membresia_datos", { p_id: d.mdatos, p_direccion: $("#mdDir").value, p_horario: $("#mdHor").value })); mPone(m); toast("Dirección y horario guardados"); } catch (err) { toast(err.message); } b.disabled = false; return; }
     if (d.mcfg !== undefined) return mCfgSheet();
     if (d.mcfgok !== undefined) return mCfgGuardar(b);
