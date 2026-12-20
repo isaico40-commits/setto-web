@@ -1,10 +1,17 @@
 /*
-  Local de Setto: tickear comandas en el mostrador, mandarlas a la barra y cobrar.
+  Local de Setto: tickear comandas en el mostrador, cobrarlas y rechequearlas en "Pedidos".
   - Los precios que se ven acá son solo para mostrar: la base los vuelve a calcular (local_crear, migración 058).
   - Cobrar crea la entrada en la Caja (categoría "Venta en el local") y descuenta los mochis del stock.
-  - Vistas: #tickear (caja del mostrador), #barra (pantalla de pedidos en vivo) y #hoy (comandas del día).
+  - Vistas: #tickear (caja del mostrador), #pedidos (comandas abiertas con detalle, total y pago, para rechequear)
+    y #hoy (comandas del día). La vieja #barra abre #pedidos.
+  - Categorías del mostrador: settings.local_categorias = { cats: [{id, nombre}], asign: { "p:<id>" | "lp:<id>": cat } }.
+    Sin ajuste, cada producto cae en su categoría por defecto (catDefault). Se editan con "✎ Ordenar" (sin migración).
   - Categoría "Local": productos que no están en la web (facturas, etc., tabla local_productos, migración 062)
     y "Otro" para cargar uno suelto con nombre y precio a mano.
+  - Setto Club en el mostrador (migración 065): celular opcional en la comanda. Al quedar cobrada suma el sello sola
+    (mismas reglas que la web); si se anula, lo descuenta. El premio se canjea a mano con "Canjear" (redeem_reward).
+  - Ticket del cliente con QR (migración 066): abre /listo?local=<código> para dejar la reseña de esa compra;
+    si es la primera compra de ese celular, la base regala 1 sello (mismas reglas que la web).
 */
 (function () {
   const cfg = window.SETTO_CONFIG || {};
@@ -36,16 +43,20 @@
 
   /* ---------- estado ---------- */
   const PAGOS = [["efectivo", "Efectivo"], ["qr", "QR Mercado Pago"], ["transferencia", "Transferencia"], ["tarjeta", "Tarjeta"]];
-  const CATS = [["set", "Sets"], ["dirty", "Dirty"], ["mochi", "Mochis"], ["especial", "Especial"], ["promo", "Promos"], ["local", "Local"]];
+  const CATS_BASE = [["sets", "Sets"], ["dirty", "Dirty"], ["caliente", "Cafetería caliente"], ["smoothies", "Smoothies"], ["licuados", "Licuados"], ["limonadas", "Limonadas"], ["milkshakes", "Milkshakes"], ["mochis", "Mochis"], ["promos", "Promos"], ["comida", "Para comer"], ["extras", "Extras"], ["otros", "Otros"]];
+  const VISTAS = ["tickear", "pedidos", "hoy"];
+  const vistaDe = (h) => (h === "barra" ? "pedidos" : VISTAS.includes(h) ? h : null);
   const S = {
     me: (() => { try { return localStorage.getItem("setto-caja-yo") || ""; } catch (_) { return ""; } })(),
-    view: ["tickear", "barra", "hoy"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "tickear",
-    socios: [], prods: [], pers: {}, comandas: [], lprods: [], falta062: false, editLocal: false,
-    cat: ls.get("setto-local-cat", "set"),
+    view: vistaDe(location.hash.slice(1)) || "tickear",
+    socios: [], prods: [], pers: {}, comandas: [], lprods: [], falta062: false, editCats: false, lcats: null,
+    cat: ls.get("setto-local-cat", "sets"),
     ticket: ls.get("setto-local-ticket", []), // borrador: sobrevive a un refresco sin querer
     nombre: "", nota: "", desc: 0, verDesc: false,
     cod: null, // código de descuento: { code, phone, verTel, monto, titulo, error, loading, key }
-    sending: false, vistas: new Set(),
+    tel: "", card: null, wa: false, falta065: false, // Club: celular de la comanda que se está tickeando y su tarjeta
+    sending: false, vistas: new Set(), club: {},
+    arca: null, falta078: false, // factura electrónica (settings.arca, migración 078)
     print: Object.assign({ auto: false, cliente: false, ancho: 80 }, ls.get("setto-local-print", {})),
   };
   const guardarTicket = () => ls.set("setto-local-ticket", S.ticket);
@@ -90,16 +101,56 @@
   const unidades = () => S.ticket.reduce((a, l) => a + l.qty, 0);
   const keyDe = (l) => [l.id, l.tipo === "libre" ? l.nombre + "·" + l.precio : "", l.size || "", l.leche || "", (l.sin || []).join(","), l.bebida || "", (l.mochis || []).join(","), l.nota || ""].join("|");
 
+  /* ---------- categorías del mostrador ---------- */
+  // un producto del Especial que es la promo de uno de la carta (oferta_de) no se muestra aparte: va el de la carta, todo junto
+  const duplicado = (p) => p.categoria === "especial" && p.oferta_de && S.prods.some((x) => x.id === p.oferta_de && on(x));
+  const catDefault = (it) => {
+    if (it.p) { const p = it.p; if (esPromo(p)) return "promos"; return { set: "sets", dirty: "dirty", mochi: "mochis" }[fmtP(p)] || "otros"; }
+    const n = String(it.x.nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (/^\+/.test(n)) return "extras";
+    if (/^licuado/.test(n)) return "licuados";
+    if (/^smoothie/.test(n)) return "smoothies";
+    if (/^limonada/.test(n)) return "limonadas";
+    if (/^milk ?shake/.test(n)) return "milkshakes";
+    if (/espresso|americano|cortado|latte|lagrima|capuch|cappucc|flat white|mocaccino|\bcafe\b|cafe con leche|te |^te$|chocolatada|submarino/.test(n)) return "caliente";
+    if (/medialuna|tostado|factura|alfajor|budin|cookie|galleta|torta|sandwich|tostada|scon/.test(n)) return "comida";
+    return "otros";
+  };
+  const catsCfg = () => { const c = S.lcats || {}; return { cats: Array.isArray(c.cats) && c.cats.length ? c.cats : CATS_BASE.map(([id, nombre]) => ({ id, nombre })), asign: c.asign && typeof c.asign === "object" ? c.asign : {} }; };
+  const itemsCatalogo = () => [
+    ...S.prods.filter((p) => on(p) && !duplicado(p)).map((p) => ({ k: "p:" + p.id, p })),
+    ...S.lprods.map((x) => ({ k: "lp:" + x.id, x })),
+  ];
+  const catDe = (it, cfg) => {
+    const ids = cfg.cats.map((c) => c.id), a = cfg.asign[it.k], d = catDefault(it);
+    return ids.includes(a) ? a : ids.includes(d) ? d : ids.includes("otros") ? "otros" : ids[ids.length - 1];
+  };
+  async function guardarCats(cfg, ok) {
+    // limpia asignaciones que ya son las de por defecto o de productos que no existen más
+    const items = itemsCatalogo(), asign = {};
+    Object.entries(cfg.asign).forEach(([k, v]) => { const it = items.find((i) => i.k === k); if (!it || v !== catDefault(it)) asign[k] = v; });
+    const value = { cats: cfg.cats.map((c) => ({ id: c.id, nombre: String(c.nombre).trim().slice(0, 30) || "Sin nombre" })), asign };
+    const r = await sb.from("settings").upsert({ key: "local_categorias", value, updated_at: new Date().toISOString() });
+    if (r.error) { toast(clean(r.error.message)); return false; }
+    S.lcats = value; if (ok) toast(ok); return true;
+  }
+
   /* ---------- carga ---------- */
   async function loadBase() {
-    const [prods, pers, socios, lprods, finde] = await Promise.all([
-      sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img").eq("activo", true).order("orden"),
+    const [prods, pers, socios, lprods, finde, club, lcats, arcaCfg] = await Promise.all([
+      sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img,oferta_de").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "personalizacion").maybeSingle(),
       sb.from("caja_socios").select("nombre,activo").order("orden"),
       sb.from("local_productos").select("id,nombre,precio,orden").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "finde").maybeSingle(),
+      sb.from("settings").select("value").eq("key", "club").maybeSingle(),
+      sb.from("settings").select("value").eq("key", "local_categorias").maybeSingle(),
+      sb.from("settings").select("value").eq("key", "arca").maybeSingle(),
     ]);
     S.finde = ((finde && finde.data) || {}).value || {};
+    S.club = (!club.error && club.data && club.data.value) || {};
+    S.lcats = (!lcats.error && lcats.data && lcats.data.value) || null;
+    S.arca = (!arcaCfg.error && arcaCfg.data && arcaCfg.data.value) || null; S.falta078 = !S.arca; // sin la fila: falta correr la 078
     S.falta062 = !!lprods.error; S.lprods = lprods.error ? [] : lprods.data || [];
     S.prods = fail(prods) || []; S.pers = (fail(pers) || {}).value || {}; S.socios = (fail(socios) || []).filter((s) => s.activo);
     // el borrador guardado se limpia si cambió la carta
@@ -111,7 +162,7 @@
     const prev = new Set(S.comandas.map((c) => c.id)), primera = !S.comandas.length && !S.cargoUnaVez;
     S.comandas = fail(r) || []; S.cargoUnaVez = true;
     const nuevas = S.comandas.filter((c) => c.estado === "barra" && !prev.has(c.id));
-    if (!primera && nuevas.length && S.view === "barra") { ding(); nuevas.forEach((c) => S.vistas.add(c.id)); }
+    if (!primera && nuevas.length && S.view === "pedidos") { ding(); nuevas.forEach((c) => S.vistas.add(c.id)); }
   }
   let reT;
   function softReload() { clearTimeout(reT); reT = setTimeout(async () => { try { await loadComandas(); render(); } catch (_) {} }, 250); }
@@ -148,7 +199,7 @@
     sb.channel("local-live").on("postgres_changes", { event: "*", schema: "public", table: "comandas" }, softReload).subscribe();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) softReload(); });
     setInterval(() => { if (S.view !== "tickear" && !document.hidden) softReload(); }, 20000); // respaldo si se corta el tiempo real
-    setInterval(() => { if (S.view === "barra" && !document.hidden) render(); }, 30000); // los minutos de espera
+    setInterval(() => { if (S.view === "pedidos" && !document.hidden && $("#sheet").hidden) render(); }, 30000); // los minutos de espera
   }
 
   /* ---------- estructura ---------- */
@@ -156,9 +207,10 @@
     app.innerHTML = `<header class="cbar lbar"><div class="wrap">
         <a class="logo" href="index.html" title="Ver el sitio"><img src="img/logo.svg" alt="Setto"></a>
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
-        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["barra", "Barra"], ["hoy", "Hoy"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span></button>`).join("")}</nav>
+        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span></button>`).join("")}</nav>
         <span class="sp"></span>
-        <button class="icbtn" data-cfg title="Impresión" aria-label="Configurar impresión">🖨</button>
+        <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club">＋ Club</button>
+        <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
         <button class="mebtn" data-who><i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span></button>
       </div></header>
       <main id="view"></main>`;
@@ -167,20 +219,21 @@
     if (!$("#view")) return;
     document.body.dataset.view = S.view;
     document.querySelectorAll(".lviews [data-go]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.go === S.view)));
-    const enBarra = S.comandas.filter((c) => c.estado === "barra").length, sinCobrar = S.comandas.filter((c) => c.estado !== "anulada" && !c.pagado).length;
-    const nb = $('[data-n="barra"]'), nh = $('[data-n="hoy"]');
+    const enBarra = S.comandas.filter((c) => c.estado === "barra" || c.estado === "lista").length, sinCobrar = S.comandas.filter((c) => c.estado !== "anulada" && !c.pagado).length;
+    const nb = $('[data-n="pedidos"]'), nh = $('[data-n="hoy"]');
     if (nb) { nb.textContent = enBarra; nb.hidden = !enBarra; }
     if (nh) { nh.textContent = sinCobrar; nh.hidden = !sinCobrar; nh.title = `${sinCobrar} sin cobrar`; }
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span>`;
-    ({ tickear: vTickear, barra: vBarra, hoy: vHoy })[S.view]();
+    ({ tickear: vTickear, pedidos: vPedidos, hoy: vHoy })[S.view]();
   }
-  function go(v) { S.view = v; history.replaceState(null, "", "#" + v); if (v === "barra") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); }
+  function go(v) { S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); }
 
   /* ---------- TICKEAR ---------- */
   function tileHtml(p) {
     const pr = esBebida(p) ? precioBase(p, "12 oz") || precioBase(p, "16 oz") : Number(p.precio);
     const q = S.ticket.filter((l) => l.id === p.id).reduce((a, l) => a + l.qty, 0);
     const img = IMG(p.img || "img/mochito-cup.png");
+    if (S.editCats) return `<button class="tile ed" data-pedit="${esc(p.id)}"><span class="ti"><img src="${esc(img)}" alt="" loading="lazy" decoding="async"></span><span class="tn">${esc(p.nombre.trim())}</span><span class="tp">Cambiar categoría</span><span class="tq">✎</span></button>`;
     return `<button class="tile${p.agotado ? " off" : ""}" data-p="${esc(p.id)}" ${vendible(p) ? "" : "disabled"}>
       <span class="ti"><img src="${esc(img)}" alt="" loading="lazy" decoding="async"></span>
       <span class="tn">${esc(p.nombre.trim())}</span>
@@ -188,26 +241,57 @@
       ${q ? `<span class="tq num">${q}</span>` : ""}</button>`;
   }
   function vTickear() {
-    const hay = CATS.filter(([k]) => k === "local" || S.prods.some((p) => on(p) && p.categoria === k));
-    if (!hay.some(([k]) => k === S.cat) && hay.length) S.cat = hay[0][0];
-    const lista = S.prods.filter((p) => on(p) && p.categoria === S.cat);
+    const cfg = catsCfg(), items = itemsCatalogo();
+    const por = new Map(cfg.cats.map((c) => [c.id, []])); items.forEach((it) => por.get(catDe(it, cfg)).push(it));
+    // sin productos la categoría no se muestra (en "Ordenar" sí, para poder llenarla)
+    const hay = cfg.cats.filter((c) => S.editCats || por.get(c.id).length);
+    if (!hay.some((c) => c.id === S.cat) && hay.length) S.cat = hay[0].id;
+    const lista = por.get(S.cat) || [];
     $("#view").innerHTML = `<div class="pos">
       <section class="pos-l">
-        <div class="cats" role="tablist">${hay.map(([k, l]) => `<button role="tab" data-cat="${k}" aria-selected="${k === S.cat}">${l}</button>`).join("")}</div>
-        ${S.cat === "local" ? localTilesHtml() : `<div class="tiles">${lista.map(tileHtml).join("") || `<p class="muted">No hay productos activos en esta categoría.</p>`}</div>`}
+        <div class="catsrow"><button class="icbtn cscroll" data-cscroll="-1" aria-label="Ver categorías anteriores" hidden>‹</button><div class="cats" role="tablist">${hay.map((c) => `<button role="tab" data-cat="${esc(c.id)}" aria-selected="${c.id === S.cat}">${esc(c.nombre)}${S.editCats ? ` <small class="num">${por.get(c.id).length}</small>` : ""}</button>`).join("")}</div><button class="icbtn cscroll" data-cscroll="1" aria-label="Ver más categorías" hidden>›</button>
+          <button class="btn sm catsed" data-catsedit aria-pressed="${S.editCats}">${S.editCats ? "Listo" : "✎ Ordenar"}</button></div>
+        ${S.editCats ? `<div class="edbar"><span>Tocá un producto para pasarlo a otra categoría${S.lprods.length ? " o cambiarle el precio" : ""}.</span><button class="btn sm" data-catsman>Categorías…</button></div>` : ""}
+        ${S.falta062 && S.cat === "otros" ? `<p class="muted">Para cargar productos que no están en la web falta correr <b>supabase/migrations/062_local_productos_propios.sql</b>.</p>` : ""}
+        <div class="tiles">${lista.map((it) => (it.p ? tileHtml(it.p) : lpTileHtml(it.x))).join("")}${S.falta062 ? "" : `<button class="tile lp otro" data-otro><span class="tn">＋ Otro producto</span><span class="tp">${S.editCats ? "Cargar uno nuevo en esta categoría" : "Nombre y precio a mano"}</span></button>`}</div>
       </section>
       <aside class="pos-r" id="tk">${ticketHtml()}</aside>
     </div>
     <button class="tk-mini" data-tkopen ${S.ticket.length ? "" : "hidden"}><span><b class="num">${unidades()}</b> ${unidades() === 1 ? "producto" : "productos"}</span><b class="num">${money(total())}</b><span>Ver comanda ›</span></button>`;
+    catsScrollInit();
   }
+  /* barra de categorías: scroll con la rueda del mouse, flechas ‹ › y la posición se mantiene al cambiar de categoría */
+  function catsFlechas() {
+    const el = $(".cats"); if (!el) return;
+    const max = el.scrollWidth - el.clientWidth - 2;
+    document.querySelectorAll("[data-cscroll]").forEach((b) => { b.hidden = max <= 0; b.disabled = +b.dataset.cscroll < 0 ? el.scrollLeft <= 2 : el.scrollLeft >= max; });
+  }
+  function catsScrollInit() {
+    const el = $(".cats"); if (!el) return;
+    // posición guardada, corrida lo justo para que se vea la categoría elegida (sin animación)
+    catsFlechas(); // primero las flechas: cambian el ancho visible
+    let x = S.catsScroll || 0;
+    const sel = el.querySelector('[aria-selected="true"]');
+    if (sel) { const c = el.getBoundingClientRect(), r = sel.getBoundingClientRect(), ini = r.left - c.left + el.scrollLeft, fin = ini + r.width;
+      if (ini < x) x = ini - 24; else if (fin > x + el.clientWidth) x = fin - el.clientWidth + 24; }
+    el.scrollTo({ left: Math.max(0, x), behavior: "instant" });
+    el.addEventListener("scroll", () => { S.catsScroll = el.scrollLeft; catsFlechas(); }, { passive: true });
+    el.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) { e.preventDefault(); el.scrollLeft += e.deltaY; } }, { passive: false });
+    catsFlechas();
+  }
+  window.addEventListener("resize", catsFlechas);
   function lpTileHtml(x) {
     const q = S.ticket.filter((l) => l.tipo === "lp" && l.lp === x.id).reduce((a, l) => a + l.qty, 0);
-    return `<button class="tile lp${S.editLocal ? " ed" : ""}" data-lp="${esc(x.id)}"><span class="tn">${esc(x.nombre)}</span><span class="tp num">${money(x.precio)}</span>${S.editLocal ? `<span class="tq">✎</span>` : q ? `<span class="tq num">${q}</span>` : ""}</button>`;
+    return `<button class="tile lp${S.editCats ? " ed" : ""}" data-lp="${esc(x.id)}"><span class="tn">${esc(x.nombre)}</span><span class="tp num">${money(x.precio)}</span>${S.editCats ? `<span class="tq">✎</span>` : q ? `<span class="tq num">${q}</span>` : ""}</button>`;
   }
-  function localTilesHtml() {
-    if (S.falta062) return `<p class="muted">Para cargar productos que no están en la web falta correr <b>supabase/migrations/062_local_productos_propios.sql</b> en el SQL Editor de Supabase.</p>`;
-    return `<div class="tiles">${S.lprods.map(lpTileHtml).join("")}<button class="tile lp otro" data-otro><span class="tn">＋ Otro producto</span><span class="tp">Nombre y precio a mano</span></button></div>
-      <p class="lpnote">${S.lprods.length ? `<button class="linkbtn" data-lpedit>${S.editLocal ? "Listo" : "Editar precios u ocultar"}</button>` : `Facturas, medialunas, agua… lo que no está en la web. Cargalo una vez con “Otro” y queda acá.`}</p>`;
+  /* "Ordenar": a qué categoría va un producto de la carta */
+  function catChips(sel, attr) { return `<div class="chips">${catsCfg().cats.map((c) => `<button data-${attr}="${esc(c.id)}" aria-pressed="${c.id === sel}">${esc(c.nombre)}</button>`).join("")}</div>`; }
+  function prodCatSheet(p) {
+    const it = { k: "p:" + p.id, p };
+    openSheet(`<div class="sh"><h3>${esc(p.nombre.trim())}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <div class="og"><span class="eyebrow">¿En qué categoría va?</span>${catChips(catDe(it, catsCfg()), "pcat")}</div>
+      <p class="hintp">El precio y la foto de los productos de la web se cambian en el Panel → Carta.</p>`);
+    $("#sheet").dataset.pk = it.k;
   }
   /* ---------- código de descuento (el mismo de Panel → Campañas; la base hace la cuenta con local_codigo_ver) ---------- */
   function codHtml() {
@@ -225,7 +309,7 @@
     if (!S.ticket.length) { K.loading = false; K.error = "Primero cargá los productos"; return redrawTicket(); }
     const key = codKey(); K.loading = true; K.key = key; redrawTicket();
     try {
-      const r = fail(await sb.rpc("local_codigo_ver", { p_items: lineasParaBase(), p_codigo: K.code, p_phone: K.phone || null }));
+      const r = fail(await sb.rpc("local_codigo_ver", { p_items: lineasParaBase(), p_codigo: K.code, p_phone: K.phone || (telOk(S.tel) ? S.tel : null) }));
       if (S.cod !== K || K.key !== key) return; // cambió algo mientras tanto
       K.loading = false;
       if (r.error) { K.error = r.error; if (r.personal) K.verTel = true; }
@@ -234,6 +318,26 @@
     } catch (e) { if (S.cod !== K) return; K.loading = false; K.error = /local_codigo_ver/.test(e.message || "") ? "Falta correr la migración 077 en Supabase" : e.message; }
     redrawTicket();
   }
+  async function moverA(k, cat) {
+    const cfg = catsCfg(); cfg.asign = Object.assign({}, cfg.asign, { [k]: cat });
+    return guardarCats(cfg);
+  }
+  /* administrar categorías: crear, renombrar, ordenar, borrar */
+  let K = null;
+  function catsSheet() {
+    K = K || { cats: catsCfg().cats.map((c) => ({ ...c })) };
+    const cfg = catsCfg(), items = itemsCatalogo(), cuenta = (id) => items.filter((it) => catDe(it, cfg) === id).length;
+    openSheet(`<div class="sh"><h3>Categorías</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <p class="muted">El orden de acá es el de la barra de categorías. Si borrás una, sus productos vuelven a su categoría de siempre (o a “Otros”).</p>
+      <ul class="catl">${K.cats.map((c, i) => `<li><input class="inp" data-kname="${i}" value="${esc(c.nombre)}" maxlength="30" aria-label="Nombre de la categoría">
+        <small class="num">${cuenta(c.id)}</small>
+        <button class="icbtn" data-kmove="${i}:-1" ${i ? "" : "disabled"} aria-label="Subir">↑</button><button class="icbtn" data-kmove="${i}:1" ${i < K.cats.length - 1 ? "" : "disabled"} aria-label="Bajar">↓</button>
+        ${c.id === "otros" ? `<span class="icbtn ghost" title="“Otros” no se borra: es donde cae lo que no tiene categoría"></span>` : `<button class="icbtn" data-kdel="${i}" aria-label="Borrar ${esc(c.nombre)}">🗑</button>`}</li>`).join("")}</ul>
+      <div class="cl-row"><input class="inp" id="kNueva" maxlength="30" placeholder="Nueva categoría (ej. Tés)" autocomplete="off"><button class="btn sm" data-kadd>Agregar</button></div>
+      <div class="oadd"><button class="btn solid big" data-ksave>Guardar categorías</button></div>
+      ${S.lcats ? `<button class="linkbtn" data-kreset>Volver a las categorías de siempre</button>` : ""}`);
+  }
+  const slug = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "cat";
   function ticketHtml() {
     const n = (S.comandas.filter((c) => c.dia === hoy()).reduce((a, c) => Math.max(a, c.numero), 0) || 0) + 1;
     if (!S.ticket.length) return `<div class="tk-h"><h2>Comanda <span class="num">#${n}</span></h2><button class="x tk-x" data-tkclose aria-label="Cerrar">✕</button></div><div class="tk-empty"><img src="img/mochito-cup.png" alt=""><p>Tocá un producto para empezar.</p><small>Los mochis se suman directo. Las bebidas abren sus opciones.</small></div>`;
@@ -243,14 +347,87 @@
         <span class="stepper"><button data-q="${i}:-1" aria-label="Uno menos">−</button><b class="num">${l.qty}</b><button data-q="${i}:1" aria-label="Uno más">+</button></span>
         <span class="tl-p num">${money(precioLinea(l) * l.qty)}</span></li>`; }).join("")}</ul>
       <div class="tk-f">
-        <div class="tk-in"><input class="inp" id="tkNombre" placeholder="Nombre (opcional)" maxlength="40" value="${esc(S.nombre)}" autocomplete="off"><input class="inp" id="tkNota" placeholder="Nota para la barra" maxlength="200" value="${esc(S.nota)}" autocomplete="off"></div>
+        <div class="tk-in"><input class="inp" id="tkNombre" placeholder="Nombre (opcional)" maxlength="40" value="${esc(S.nombre)}" autocomplete="off"><input class="inp" id="tkNota" placeholder="Nota del pedido" maxlength="200" value="${esc(S.nota)}" autocomplete="off"></div>
+        <div class="tk-club"><input class="inp" id="tkTel" type="tel" inputmode="tel" placeholder="Celular · Setto Club (opcional)" maxlength="20" value="${esc(S.tel)}" autocomplete="off"><div id="tkCard">${clubHtml()}</div></div>
         ${codHtml()}
         ${S.verDesc ? `<label class="tk-desc">Descuento $<input class="inp num" id="tkDesc" inputmode="numeric" value="${S.desc || ""}" placeholder="0"><button class="linkbtn" data-nodesc>Quitar</button></label>` : `<button class="linkbtn" data-desc>+ Descuento</button>`}
         <div class="tk-tot">${S.desc || codMonto() ? `<span>Subtotal <s class="num">${money(subtotal())}</s></span>` : ""}<span>Total</span><b class="num" id="tkTotal">${money(total())}</b></div>
         <div class="tk-acts"><button class="btn solid big" data-cobrar ${S.sending ? "disabled" : ""}>Cobrar <span class="num">${money(total())}</span></button>
-        <button class="btn" data-sincobrar ${S.sending ? "disabled" : ""}>Mandar a barra sin cobrar</button></div>
+        <button class="btn" data-sincobrar ${S.sending ? "disabled" : ""}>Guardar sin cobrar</button></div>
       </div>`;
   }
+  /* ---------- Setto Club en el mostrador ---------- */
+  const telDig = (t) => String(t || "").replace(/\D/g, "");
+  const telOk = (t) => telDig(t).length >= 10;
+  const ult4 = (ph) => "···" + String(ph || "").slice(-4);
+  const puntos = (n, meta) => `<span class="cl-dots" aria-hidden="true">${Array.from({ length: meta }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+  const falta065Html = `<p class="cl-h">Para sumar sellos desde el local falta correr <b>supabase/migrations/065_local_club.sql</b> en el SQL Editor de Supabase.</p>`;
+  const es065 = (m) => /local_club|comandas_club|column .*phone/i.test(m || "") && /does not exist|no existe|schema cache/i.test(m || "");
+  function clubHtml() {
+    if (S.falta065) return falta065Html;
+    if (!S.tel.trim()) return `<p class="cl-h">Con el celular suma 1 sello en su tarjeta del Club.</p>`;
+    if (!telOk(S.tel)) return `<p class="cl-h">Seguí escribiendo el número (con característica).</p>`;
+    const k = S.card;
+    if (!k) return `<p class="cl-h">Buscando la tarjeta…</p>`;
+    if (k.error) return `<p class="cl-h err">${esc(k.error)}</p>`;
+    if (!k.activo) return `<p class="cl-h">El Club está apagado en Ajustes: esta compra no suma sellos.</p>`;
+    const meta = k.meta || 8, completa = k.sellos >= meta;
+    const suma = total() >= (k.minimo || 0);
+    const wa = k.whatsapp ? `<span class="cl-ok">Recibe novedades por WhatsApp ✓</span>` : `<label class="tg sm"><input type="checkbox" id="tkWa" ${S.wa ? "checked" : ""}> Me dijo que quiere novedades por WhatsApp</label>`;
+    return `<div class="cl-card${completa ? " full" : ""}">
+        <div class="cl-top"><b>${k.existe ? esc(k.nombre || "Cliente del Club") : "Nuevo en el Club"}</b><span class="num">${k.sellos}/${meta}</span></div>
+        ${puntos(Math.min(k.sellos, meta), meta)}
+        ${completa ? `<div class="cl-premio"><span>Completó la tarjeta${k.premio ? `: <b>${esc(k.premio)}</b>` : ""}</span><button class="btn sm solid" data-canje="${esc(k.phone)}">Canjear premio</button></div>`
+          : `<span class="cl-h">${suma ? `Con esta compra queda en ${Math.min(meta, k.sellos + 1)}/${meta}${k.sellos + 1 >= meta ? " y completa la tarjeta" : ""}.` : `No suma sello: la compra mínima es ${money(k.minimo)}.`}</span>`}
+        ${wa}</div>`;
+  }
+  let telT, telSeq = 0;
+  function buscarTarjeta() {
+    clearTimeout(telT); S.card = null;
+    const el = $("#tkCard"); if (el) el.innerHTML = clubHtml();
+    if (!telOk(S.tel) || S.falta065) return;
+    const seq = ++telSeq, tel = S.tel;
+    telT = setTimeout(async () => {
+      const r = await sb.rpc("local_club_ver", { p_phone: tel });
+      if (seq !== telSeq) return;
+      if (r.error) { if (es065(r.error.message)) S.falta065 = true; else S.card = { error: clean(r.error.message) }; }
+      else {
+        S.card = r.data;
+        // si el cliente ya tiene nombre en el Club y la comanda no, se completa solo
+        if (r.data.nombre && !S.nombre.trim()) { S.nombre = r.data.nombre; const n = $("#tkNombre"); if (n) n.value = S.nombre; }
+      }
+      const c = $("#tkCard"); if (c) c.innerHTML = clubHtml();
+    }, 350);
+  }
+  // anota el celular en la comanda; la base suma el sello si ya está cobrada (o cuando se cobre)
+  async function anotarClub(c, tel, wa) {
+    const r = await sb.rpc("local_club", { p_id: c.id, p_phone: tel, p_whatsapp: !!wa });
+    if (r.error) { if (es065(r.error.message)) S.falta065 = true; throw new Error(S.falta065 ? "falta correr la migración 065" : clean(r.error.message)); }
+    S.comandas = S.comandas.map((x) => (x.id === r.data.comanda.id ? r.data.comanda : x));
+    return r.data;
+  }
+  function premioSheet(k) {
+    openSheet(`<div class="sh"><h3>¡Completó la tarjeta!</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <p>${esc(k.nombre || "El cliente")} (${ult4(k.phone)}) tiene <b class="num">${k.sellos}/${k.meta}</b> sellos.${k.premio ? ` Premio: <b>${esc(k.premio)}</b>.` : ""}</p>
+      <p class="muted">Si se lo das ahora, tocá Canjear: se descuentan ${k.meta} sellos de la tarjeta. Si lo prefiere para la próxima, queda guardado.</p>
+      <div class="oadd"><button class="btn solid big" data-canje="${esc(k.phone)}">Canjear premio</button></div>
+      <button class="linkbtn" data-close>Lo usa la próxima</button>`);
+  }
+  async function canjear(phone, b) {
+    if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Canjear? Tocá de nuevo"; return; }
+    b.disabled = true;
+    const r = await sb.rpc("redeem_reward", { p_phone: phone });
+    if (r.error) { b.disabled = false; return toast(clean(r.error.message)); }
+    toast(`Premio canjeado · le quedan ${r.data.sellos} sello${r.data.sellos === 1 ? "" : "s"}`);
+    if (!$("#sheet").hidden && $("#sheet [data-canje]")) closeSheet();
+    if (S.card && S.card.phone === phone) {
+      S.card = Object.assign({}, S.card, { sellos: r.data.sellos, canjes: r.data.canjes });
+      // si el premio va en esta comanda, queda a mano el descuento
+      if (S.ticket.length && !S.verDesc) { S.verDesc = true; redrawTicket(); toast("Premio canjeado. Si va en esta comanda, cargalo como descuento"); }
+      const c = $("#tkCard"); if (c) c.innerHTML = clubHtml();
+    }
+  }
+
   function redrawTicket() {
     const tk = $("#tk"); if (!tk) return;
     if (S.cod && S.cod.ok && !S.cod.loading && S.cod.key !== codKey()) { if (S.ticket.length) return verCodigo(); S.cod.error = "Primero cargá los productos"; }
@@ -289,7 +466,7 @@
       : `<div class="oadd"><button class="btn solid big" data-oadd="" ${faltaBox ? "disabled" : ""}>${faltaBox ? `Elegí ${cant - O.mochis.length} más` : `${editando ? "Guardar" : "Agregar"} · <span class="num">${money(precioCon(""))}</span>`}</button></div>`;
     openSheet(`<div class="sh"><h3>${esc(nombreDe(p))}</h3><span class="stepper big"><button data-oq="-1" aria-label="Uno menos">−</button><b class="num">${O.qty}</b><button data-oq="1" aria-label="Uno más">+</button></span><button class="x" data-close aria-label="Cerrar">✕</button></div>
       ${bebSel}${box}${lech}${sin}
-      <div class="og"><input class="inp" id="oNota" placeholder="Nota para la barra (ej. poco hielo)" maxlength="80" value="${esc(O.nota)}" autocomplete="off"></div>
+      <div class="og"><input class="inp" id="oNota" placeholder="Nota (ej. poco hielo)" maxlength="80" value="${esc(O.nota)}" autocomplete="off"></div>
       ${beb && faltaBeb ? `<p class="hintp">Elegí la bebida del set.</p>` : ""}
       ${btns}${editando ? `<button class="linkbtn danger" data-odel>Sacar de la comanda</button>` : ""}`);
   }
@@ -303,22 +480,25 @@
   /* hoja "Otro producto": nombre y precio a mano. Si se tilda "guardar", queda en la categoría Local para la próxima.
      También sirve para editar una línea propia del local (cantidad y nota) y, en modo edición, el producto guardado. */
   let L = null;
-  function abrirLibre(idx, lp) {
+  // lp = producto guardado a editar; nuevo = crear uno guardado sin sumarlo a la comanda (modo "Ordenar")
+  function abrirLibre(idx, lp, nuevo) {
     const l = idx != null ? S.ticket[idx] : null, x = lp || (l && l.tipo === "lp" ? findLp(l.lp) : null);
-    L = { idx, lp: x ? x.id : null, gestion: !!lp, qty: l ? l.qty : 1, nombre: x ? x.nombre : l ? l.nombre : "", precio: x ? x.precio : l ? l.precio : "", nota: l ? l.nota || "" : "", guardar: !S.falta062 && !l };
+    L = { idx, lp: x ? x.id : null, gestion: !!lp || !!nuevo, cat: lp ? catDe({ k: "lp:" + lp.id, x: lp }, catsCfg()) : S.cat, qty: l ? l.qty : 1, nombre: x ? x.nombre : l ? l.nombre : "", precio: x ? x.precio : l ? l.precio : "", nota: l ? l.nota || "" : "", guardar: !S.falta062 && !l };
     drawLibre();
   }
   function drawLibre() {
     const fijo = L.lp && !L.gestion; // una línea de un producto guardado: el precio se cambia desde "Editar precios"
-    const titulo = L.gestion ? "Producto del local" : L.idx != null ? "Editar" : "Otro producto";
+    const titulo = L.gestion ? (L.lp ? "Producto del local" : "Producto nuevo") : L.idx != null ? "Editar" : "Otro producto";
+    const conCat = L.gestion || (!L.lp && L.idx == null && !S.falta062);
     openSheet(`<div class="sh"><h3>${titulo}</h3>${L.gestion ? "" : `<span class="stepper big"><button data-lq="-1" aria-label="Uno menos">−</button><b class="num">${L.qty}</b><button data-lq="1" aria-label="Uno más">+</button></span>`}<button class="x" data-close aria-label="Cerrar">✕</button></div>
       <div class="og lpf"><label class="f">Nombre<input id="lNom" maxlength="40" placeholder="Ej. Medialuna de manteca" value="${esc(L.nombre)}" autocomplete="off" ${fijo ? "readonly" : ""}></label>
         <label class="f">Precio<input id="lPre" class="num" inputmode="numeric" placeholder="$" value="${L.precio ? esc(String(L.precio)) : ""}" autocomplete="off" ${fijo ? "readonly" : ""}></label></div>
-      ${L.gestion ? "" : `<div class="og"><input class="inp" id="lNota" placeholder="Nota para la barra (opcional)" maxlength="80" value="${esc(L.nota)}" autocomplete="off"></div>`}
-      ${!L.gestion && !L.lp && !S.falta062 ? `<label class="tg"><input type="checkbox" id="lGuardar" ${L.guardar ? "checked" : ""}> Guardarlo en “Local” para la próxima</label>` : ""}
-      ${fijo ? `<p class="hintp">El precio de los productos guardados se cambia con “Editar precios u ocultar”.</p>` : ""}
+      ${L.gestion ? "" : `<div class="og"><input class="inp" id="lNota" placeholder="Nota (opcional)" maxlength="80" value="${esc(L.nota)}" autocomplete="off"></div>`}
+      ${!L.gestion && !L.lp && !S.falta062 ? `<label class="tg"><input type="checkbox" id="lGuardar" ${L.guardar ? "checked" : ""}> Guardarlo para la próxima</label>` : ""}
+      ${conCat ? `<div class="og" id="lCatBox" ${L.gestion || L.guardar ? "" : "hidden"}><span class="eyebrow">Categoría</span>${catChips(L.cat, "lcat")}</div>` : ""}
+      ${fijo ? `<p class="hintp">El precio de los productos guardados se cambia con “✎ Ordenar”.</p>` : ""}
       <div class="oadd"><button class="btn solid big" data-lok>${L.gestion ? "Guardar" : `${L.idx != null ? "Guardar" : "Agregar"} · <span class="num" id="lTot">${money((parseMoney(L.precio) || 0) * L.qty)}</span>`}</button></div>
-      ${L.gestion ? `<button class="linkbtn danger" data-lhide>Ocultar de la lista</button>` : L.idx != null ? `<button class="linkbtn danger" data-ldel>Sacar de la comanda</button>` : ""}`);
+      ${L.gestion && L.lp ? `<button class="linkbtn danger" data-lhide>Ocultar de la lista</button>` : L.idx != null ? `<button class="linkbtn danger" data-ldel>Sacar de la comanda</button>` : ""}`);
     if (!L.nombre && $("#lNom")) $("#lNom").focus();
   }
   async function confirmarLibre() {
@@ -334,11 +514,13 @@
         lp = fail(await sb.rpc("local_producto_guardar", { p_id: L.gestion ? L.lp : null, p_nombre: nombre, p_precio: precio, p_activo: true }));
         S.lprods = [...S.lprods.filter((x) => x.id !== lp.id), lp].sort((a, b) => a.orden - b.orden);
       } catch (e) { if (ok) ok.disabled = false; return toast(e.message); }
+      const it = { k: "lp:" + lp.id, x: lp };
+      if (L.cat && catDe(it, catsCfg()) !== L.cat) await moverA(it.k, L.cat);
       if (L.gestion) { closeSheet(); toast(`${lp.nombre}: ${money(lp.precio)}`); return vTickear(); }
     }
     const l = lp ? { id: "lp:" + lp.id, tipo: "lp", lp: lp.id, nombre: lp.nombre, precio: lp.precio, qty: L.qty, nota } : { id: "libre", tipo: "libre", nombre, precio, qty: L.qty, nota };
     if (L.idx != null) S.ticket.splice(L.idx, 1);
-    closeSheet(); sumar(l); if (guardar && S.cat === "local") vTickear();
+    closeSheet(); sumar(l); if (guardar) vTickear();
   }
 
   /* ---------- cobrar ---------- */
@@ -348,7 +530,7 @@
   function cobrarSheet(comanda) {
     // comanda = null → la comanda que se está tickeando; si no, una ya mandada que quedó sin cobrar
     const tot = comanda ? comanda.total : total();
-    C = { comanda, total: tot, pago: ls.get("setto-local-pago", "efectivo"), con: null };
+    C = { comanda, total: tot, pago: ls.get("setto-local-pago", "efectivo"), con: null, facturar: comanda && comanda.facturar != null ? comanda.facturar : arcaDef() };
     drawCobro();
   }
   function drawCobro() {
@@ -361,55 +543,72 @@
       ${pago === "efectivo" && tot > 0 ? `<div class="og"><span class="eyebrow">Paga con (opcional)</span><div class="chips">${sug.map((v) => `<button data-con="${v}" aria-pressed="${con === v}">${v === tot ? "Justo" : money(v)}</button>`).join("")}</div>
         <input class="inp num" id="cCon" inputmode="numeric" placeholder="Otro monto" value="${con != null && !sug.includes(con) ? con : ""}">
         ${vuelto != null ? `<p class="vuelto">Vuelto <b class="num">${money(vuelto)}</b></p>` : con != null ? `<p class="err">No alcanza</p>` : ""}</div>` : ""}
-      <button class="btn solid big wide" data-cobok ${S.sending || (con != null && con < tot) ? "disabled" : ""}>${S.sending ? "Guardando…" : C.comanda ? "Cobrar" : "Cobrar y mandar a barra"}</button>`);
+      ${arcaOn() ? `<div class="og"><span class="eyebrow">¿Lleva factura?</span><div class="chips fct"><button data-cfact="1" aria-pressed="${C.facturar}">Facturar</button><button data-cfact="0" aria-pressed="${!C.facturar}">Sin factura</button></div></div>` : ""}
+      <button class="btn solid big wide" data-cobok ${S.sending || (con != null && con < tot) ? "disabled" : ""}>${S.sending ? "Guardando…" : C.comanda ? "Cobrar" : "Cobrar"}</button>`);
   }
   async function enviar(pago, con) {
     if (S.sending || !S.ticket.length || !needMe()) return;
     S.sending = true; redrawTicket(); if (C) drawCobro();
     try {
-      const c = fail(await sb.rpc("local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, p_pago: pago || null, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || null } : {}) }));
+      let c = fail(await sb.rpc("local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, p_pago: pago || null, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || (telOk(S.tel) ? S.tel : null) } : {}) }));
       if (pago) ls.set("setto-local-pago", pago);
-      S.ticket = []; S.nombre = ""; S.nota = ""; S.desc = 0; S.verDesc = false; S.cod = null; guardarTicket();
+      const fact = C ? C.facturar : arcaDef();
+      if (pago && arcaOn() && c.facturar != null && c.facturar !== fact) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: fact })); } catch (_) {} }
+      // Club: la comanda ya salió; si falla el sello, no se frena nada y se puede sumar después desde "Hoy"
+      let club = null, clubErr = "";
+      if (telOk(S.tel) && !S.falta065) { try { club = await anotarClub(c, S.tel, S.wa); c = club.comanda; } catch (err) { clubErr = err.message; } }
+      S.ticket = []; S.nombre = ""; S.nota = ""; S.desc = 0; S.verDesc = false; S.tel = ""; S.card = null; S.wa = false; S.cod = null; guardarTicket();
       S.comandas = [c, ...S.comandas.filter((x) => x.id !== c.id)];
       closeSheet(); document.body.classList.remove("tk-on");
       S.sending = false; render();
-      toast(`Comanda #${c.numero} a la barra${pago ? " · cobrada" : " · sin cobrar"}${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}`);
+      toast(`Comanda #${c.numero} en Pedidos${pago ? " · cobrada" : " · sin cobrar"}${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}${club ? (c.sellos ? ` · +${c.sellos} sello (${club.tarjeta.sellos}/${club.tarjeta.meta})` : c.pagado ? "" : " · el sello se suma al cobrar") : ""}`);
+      if (clubErr) setTimeout(() => toast(`No se sumó al Club: ${clubErr}. Probá desde “Hoy”.`), 2700);
+      if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
       if (S.print.auto) imprimir(c, S.print.cliente && c.pagado ? "ambos" : "comanda");
+      if (club && c.sellos && club.tarjeta.sellos >= club.tarjeta.meta) premioSheet(club.tarjeta);
     } catch (e) { S.sending = false; redrawTicket(); if (C && $("#sheet:not([hidden])")) drawCobro(); toast(e.message); }
   }
   async function cobrarExistente(pago, con) {
     if (S.sending || !needMe()) return;
     S.sending = true; drawCobro();
     try {
-      const c = fail(await sb.rpc("local_cobrar", { p_id: C.comanda.id, p_pago: pago, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
+      let c = fail(await sb.rpc("local_cobrar", { p_id: C.comanda.id, p_pago: pago, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
+      if (arcaOn() && c.facturar != null && c.facturar !== C.facturar) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: C.facturar })); } catch (_) {} }
       ls.set("setto-local-pago", pago); S.sending = false; closeSheet();
       S.comandas = S.comandas.map((x) => (x.id === c.id ? c : x)); render();
-      toast(`#${c.numero} cobrada${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}`);
+      toast(`#${c.numero} cobrada${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}${c.sellos ? ` · +${c.sellos} sello al Club` : ""}`);
+      if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
       if (S.print.auto && S.print.cliente) imprimir(c, "cliente");
     } catch (e) { S.sending = false; drawCobro(); toast(e.message); }
   }
 
-  /* ---------- BARRA ---------- */
-  function cardBarra(c) {
-    const m = mins(c.created_at), nueva = !S.vistas.has(c.id);
-    return `<article class="bc ${c.estado}${m >= 10 && c.estado === "barra" ? " tarde" : ""}${nueva ? " nueva" : ""}">
-      <div class="bh"><b class="bn num">#${c.numero}</b>${c.nombre ? `<span class="bnom">${esc(c.nombre)}</span>` : ""}<span class="bt num" title="${hora(c.created_at)}">${m < 1 ? "recién" : m + " min"}</span></div>
-      ${c.pagado ? "" : `<span class="tag sc">Sin cobrar</span>`}
-      <ul>${(c.items || []).map((i) => `<li><b class="num">${i.qty}×</b><div><b>${esc(i.nombre)}${i.size ? ` <small>${esc(i.size)}</small>` : ""}</b>${i.detalle ? `<span>${esc(i.detalle)}</span>` : ""}${i.nota ? `<em>“${esc(i.nota)}”</em>` : ""}</div></li>`).join("")}</ul>
+  /* ---------- PEDIDOS: las comandas abiertas, para rechequear pedido, total y pago antes de entregar ---------- */
+  // en la base siguen los estados de la 058: "barra" y "lista" = abierta, "entregada" = cerrada
+  const abierta = (c) => c.estado === "barra" || c.estado === "lista";
+  function cardPedido(c) {
+    const m = mins(c.created_at), nueva = !S.vistas.has(c.id), ab = abierta(c);
+    return `<article class="bc pd ${ab ? "" : "cerrada"}${ab && m >= 10 ? " tarde" : ""}${nueva && ab ? " nueva" : ""}">
+      <button class="bh" data-com="${c.id}" title="Ver detalle"><b class="bn num">#${c.numero}</b><span class="bnom">${esc(c.nombre || "")}</span><span class="bt num" title="${hora(c.created_at)}">${ab ? (m < 1 ? "recién" : m + " min") : hora(c.entregada_at || c.created_at)}</span></button>
+      <ul>${(c.items || []).map((i) => `<li><b class="num">${i.qty}×</b><div><b>${esc(i.nombre)}${i.size ? ` <small>${esc(i.size)}</small>` : ""}</b>${i.detalle ? `<span>${esc(i.detalle)}</span>` : ""}${i.nota ? `<em>“${esc(i.nota)}”</em>` : ""}</div><span class="ip num">${money(i.subtotal)}</span></li>`).join("")}</ul>
       ${c.nota ? `<p class="bnota">“${esc(c.nota)}”</p>` : ""}
-      <div class="bf">${c.estado === "barra" ? `<button class="btn solid big" data-est="${c.id}:lista">Lista ✓</button>` : `<button class="btn solid" data-est="${c.id}:entregada">Entregada</button><button class="linkbtn" data-est="${c.id}:barra">Volver a preparar</button>`}
+      <div class="pdtot">${c.descuento ? `<span class="muted">Desc. −${money(c.descuento)}</span>` : ""}<span>Total</span><b class="num">${money(c.total)}</b></div>
+      <div class="pdpago">${c.pagado ? `<span class="tag ok">✓ ${esc(c.pago || "Cobrada")}</span>${c.paga_con ? `<span class="muted num">pagó ${money(c.paga_con)} · vuelto ${money(c.paga_con - c.total)}</span>` : ""}` : `<span class="tag sc">Sin cobrar</span>`}${c.phone ? `<span class="muted">Club ${ult4(c.phone)}${c.sellos ? " · +" + c.sellos + " sello" : ""}</span>` : ""}</div>
+      <div class="bf">${ab
+        ? `${c.pagado ? "" : `<button class="btn solid big" data-cobrarc="${c.id}">Cobrar ${money(c.total)}</button>`}<button class="btn ${c.pagado ? "solid big" : ""}" data-est="${c.id}:entregada">Entregado ✓</button>`
+        : `<button class="linkbtn" data-est="${c.id}:barra">Reabrir</button>${c.pagado ? "" : `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>`}`}
         <button class="icbtn" data-reimp="${c.id}" title="Imprimir comanda" aria-label="Imprimir comanda #${c.numero}">🖨</button></div>
     </article>`;
   }
-  function vBarra() {
-    const prep = S.comandas.filter((c) => c.estado === "barra").sort((a, b) => a.numero - b.numero);
-    const listas = S.comandas.filter((c) => c.estado === "lista").sort((a, b) => a.numero - b.numero);
-    $("#view").innerHTML = `<div class="barra">
-      <div class="bhead"><h1 class="h1">Barra</h1><span class="muted">${prep.length ? `${prep.length} en preparación` : "Nada para preparar"}</span><span class="sp"></span><button class="btn sm" data-fs>Pantalla completa</button></div>
-      <div class="bgrid">${prep.map(cardBarra).join("") || `<div class="bvacio"><img src="img/mochito-cup.png" alt=""><p>Cuando el mostrador mande una comanda, aparece acá al instante.</p></div>`}</div>
-      ${listas.length ? `<h2 class="h2">Listas para entregar <small>${listas.length}</small></h2><div class="bgrid listas">${listas.map(cardBarra).join("")}</div>` : ""}
+  function vPedidos() {
+    const ab = S.comandas.filter(abierta).sort((a, b) => a.numero - b.numero);
+    const cerradas = S.comandas.filter((c) => c.estado === "entregada").sort((a, b) => b.numero - a.numero).slice(0, 8);
+    const sinCob = ab.filter((c) => !c.pagado);
+    $("#view").innerHTML = `<div class="barra pedidos">
+      <div class="bhead"><h1 class="h1">Pedidos</h1><span class="muted">${ab.length ? `${ab.length} abierto${ab.length === 1 ? "" : "s"}${sinCob.length ? ` · ${sinCob.length} sin cobrar` : ""}` : "No hay pedidos abiertos"}</span><span class="sp"></span><button class="btn sm" data-go="tickear">＋ Nueva comanda</button><button class="btn sm" data-fs>Pantalla completa</button></div>
+      <div class="bgrid">${ab.map(cardPedido).join("") || `<div class="bvacio"><img src="img/mochito-cup.png" alt=""><p>Cuando cobres o guardes una comanda, queda acá para rechequear el pedido, el total y cómo pagó.</p></div>`}</div>
+      ${cerradas.length ? `<h2 class="h2">Entregados hace poco <small>${cerradas.length}</small></h2><div class="bgrid listas">${cerradas.map(cardPedido).join("")}</div>` : ""}
     </div>`;
-    prep.concat(listas).forEach((c) => S.vistas.add(c.id));
+    ab.forEach((c) => S.vistas.add(c.id));
   }
 
   /* ---------- HOY ---------- */
@@ -422,13 +621,20 @@
       <div class="kp"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
         <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("mp"))}</b></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
+      ${arcaPendHtml()}
       <ul class="hlist">${S.comandas.map((c) => `<li class="${c.estado === "anulada" ? "anul" : ""}"><button data-com="${c.id}">
           <b class="num">#${c.numero}</b><span class="hn">${esc(c.nombre || "Sin nombre")}<small>${hora(c.created_at)} · ${(c.items || []).reduce((a, i) => a + i.qty, 0)} prod. · ${esc(c.registro)}</small></span>
-          <span class="he e-${c.estado}">${{ barra: "En barra", lista: "Lista", entregada: "Entregada", anulada: "Anulada" }[c.estado]}</span>
-          <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(c.pago || "") : "Sin cobrar"}</small></span></button>
+          <span class="he e-${c.estado}">${{ barra: "Abierto", lista: "Abierto", entregada: "Entregado", anulada: "Anulada" }[c.estado]}</span>
+          <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(c.pago || "") + (c.factura_estado === "emitida" ? " · Factura C" : factPend(c) ? " · factura pendiente" : "") : "Sin cobrar"}</small></span></button>
           ${c.estado !== "anulada" && !c.pagado ? `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>` : ""}</li>`).join("") || `<li class="muted" style="padding:16px">Todavía no hay comandas hoy.</li>`}</ul>
       <p class="kpinote">Lo cobrado ya está en la Caja como “Venta en el local”. Si anulás una comanda cobrada, la entrada de la Caja se anula y los mochis vuelven al stock.</p>
     </div>`;
+  }
+  function arcaPendHtml() {
+    if (!arcaOn()) return "";
+    const p = S.comandas.filter(factPend);
+    if (!p.length) return "";
+    return `<div class="fct-need">${p.length} venta${p.length === 1 ? "" : "s"} con la factura (o nota de crédito) sin emitir · ${money(p.reduce((a, c) => a + c.total, 0))} <button class="btn sm solid" data-arcapend>Emitir pendientes</button></div>`;
   }
   function comandaSheet(id) {
     const c = S.comandas.find((x) => x.id === id); if (!c) return;
@@ -439,15 +645,72 @@
         ${c.descuento - (c.codigo_monto || 0) > 0 ? `<li><span class="tl-main"><b>Descuento</b></span><span class="tl-p num">−${money(c.descuento - (c.codigo_monto || 0))}</span></li>` : ""}</ul>
       ${c.nota ? `<p class="bnota">“${esc(c.nota)}”</p>` : ""}
       <div class="tk-tot"><span>Total</span><b class="num">${money(c.total)}</b></div>
+      ${clubComandaHtml(c)}
+      ${factComandaHtml(c)}
       <p>${c.pagado ? `Cobrada · <b>${esc(c.pago || "")}</b>${c.paga_con ? ` · pagó con ${money(c.paga_con)}, vuelto ${money(c.paga_con - c.total)}` : ""}` : c.estado === "anulada" ? "" : "<b>Sin cobrar</b>"}</p>
       ${c.estado === "anulada" ? "" : `<div class="og"><div class="chips">
         ${c.pagado ? "" : `<button data-cobrarc="${c.id}">Cobrar</button>`}
         ${c.pagado ? `<button data-cambpago="${c.id}">Cambiar forma de pago</button>` : ""}
         <button data-reimp="${c.id}">Imprimir comanda</button>
         <button data-reimpcli="${c.id}">Ticket del cliente</button>
-        ${c.estado !== "entregada" ? `<button data-est="${c.id}:entregada">Marcar entregada</button>` : `<button data-est="${c.id}:lista">Volver a “lista”</button>`}
+        ${c.estado !== "entregada" ? `<button data-est="${c.id}:entregada">Marcar entregado</button>` : `<button data-est="${c.id}:barra">Reabrir</button>`}
       </div></div>
       <details class="anul"><summary>Anular comanda</summary><input class="inp" id="anMot" maxlength="140" placeholder="¿Por qué? (ej. se cargó dos veces)"><button class="btn sm" data-anular="${c.id}">Anular${c.pagado ? " y sacar de la caja" : ""}</button></details>`}`);
+  }
+  /* ---------- ARCA: factura electrónica C (078 + Edge Function arca-factura) ---------- */
+  const arcaOn = () => !!(S.arca && S.arca.activo);
+  const arcaDef = () => !(S.arca && S.arca.por_defecto === false);
+  const nroCbte = (pto, nro) => `${String(pto || 0).padStart(5, "0")}-${String(nro || 0).padStart(8, "0")}`;
+  const factPend = (c) => c.factura_estado === "pendiente" || c.factura_estado === "error" || (c.factura_estado === "emitida" && (c.nc_estado === "pendiente" || c.nc_estado === "error"));
+  function factComandaHtml(c) {
+    if (c.factura_estado === "emitida" && (c.estado === "anulada" || !c.pagado)) {
+      const nc = { emitida: `nota de crédito C ${nroCbte(c.factura_pto, c.nc_nro)} emitida`, pendiente: "falta la nota de crédito", error: "nota de crédito con error: " + (c.nc_error || "") }[c.nc_estado] || "";
+      return `<p class="cl-line">Factura C ${nroCbte(c.factura_pto, c.factura_nro)} · ${esc(nc)}${arcaOn() && c.nc_estado && c.nc_estado !== "emitida" ? ` · <button class="linkbtn" data-arcaemit="${c.id}">Emitir nota de crédito</button>` : ""}</p>`;
+    }
+    if (!c.pagado || c.estado === "anulada") return "";
+    if (c.factura_estado == null) return arcaOn() ? `<p class="cl-line">Se cobró con la facturación apagada · <button class="linkbtn" data-fact="${c.id}:1">Facturar esta venta</button></p>` : "";
+    const txt = { emitida: `Factura C ${nroCbte(c.factura_pto, c.factura_nro)} · CAE ${c.factura_cae || ""}`, pendiente: "Para facturar (pendiente)", error: "Factura con error: " + (c.factura_error || ""), no: "Sin factura" }[c.factura_estado] || "";
+    const emit = arcaOn() && (c.factura_estado === "pendiente" || c.factura_estado === "error") ? ` · <button class="linkbtn" data-arcaemit="${c.id}">${c.factura_estado === "error" ? "Reintentar" : "Emitir factura"}</button>` : "";
+    const cambiar = c.factura_estado !== "emitida" ? ` · <button class="linkbtn" data-fact="${c.id}:${c.facturar ? 0 : 1}">${c.facturar ? "Pasar a sin factura" : "Pasar a facturar"}</button>` : "";
+    return `<p class="cl-line">${esc(txt)}${emit}${cambiar}</p>`;
+  }
+  async function arcaFn(body) {
+    const { data, error } = await sb.functions.invoke("arca-factura", { body });
+    if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (_) {} throw new Error(m); }
+    return data;
+  }
+  async function recargarComanda(id) {
+    const r = await sb.from("comandas").select("*").eq("id", id).maybeSingle();
+    if (r.error || !r.data) return null;
+    S.comandas = S.comandas.some((x) => x.id === id) ? S.comandas.map((x) => (x.id === id ? r.data : x)) : S.comandas;
+    return r.data;
+  }
+  // emite y devuelve la comanda actualizada; si ARCA no responde, la venta queda pendiente y se reintenta después
+  async function emitirFactura(c, silencioso) {
+    let err = "";
+    try { await Promise.race([arcaFn({ accion: "emitir", id: c.id }), new Promise((_, no) => setTimeout(() => no(new Error("ARCA tardó demasiado")), 20000))]); }
+    catch (e) { err = e.message; }
+    const n = (await recargarComanda(c.id)) || c;
+    const nc = n.factura_estado === "emitida" && n.nc_estado;
+    if (err || (nc ? n.nc_estado !== "emitida" : n.factura_estado !== "emitida")) toast(`#${n.numero}: no salió ${nc ? "la nota de crédito" : "la factura"} (${err || n.factura_error || n.nc_error || "sin respuesta"}). Quedó pendiente.`);
+    else if (!silencioso) toast(nc ? `#${n.numero}: nota de crédito ${nroCbte(n.factura_pto, n.nc_nro)}` : `#${n.numero}: factura C ${nroCbte(n.factura_pto, n.factura_nro)}`);
+    if ($("#sheet").hidden) render();
+    return n;
+  }
+  async function emitirPendientes(b) {
+    if (b) { b.disabled = true; b.textContent = "Emitiendo…"; }
+    try {
+      const r = await arcaFn({ accion: "pendientes" });
+      toast(r.total ? `Emitidas ${r.emitidas} de ${r.total}${r.errores.length ? ` · con error: ${r.errores.length} (${r.errores[0].error})` : ""}` : "No hay nada pendiente");
+    } catch (e) { toast(e.message); }
+    await loadComandas().catch(() => {}); render();
+  }
+  function clubComandaHtml(c) {
+    if (c.phone) return `<p class="cl-line">Setto Club · <b class="num">${ult4(c.phone)}</b> · ${c.sellos ? `sumó ${c.sellos} sello${c.sellos === 1 ? "" : "s"}` : c.estado === "anulada" ? "sin sellos (anulada)" : c.pagado ? "no sumó sello (compra mínima o Club apagado)" : "suma el sello al cobrar"}</p>`;
+    if (c.estado === "anulada") return "";
+    if (S.falta065) return falta065Html;
+    return `<div class="og cl-add"><span class="eyebrow">Setto Club</span><div class="cl-row"><input class="inp" id="cTel" type="tel" inputmode="tel" placeholder="Celular del cliente" maxlength="20" autocomplete="off"><button class="btn sm solid" data-clubc="${c.id}">Sumar</button></div>
+      <label class="tg sm"><input type="checkbox" id="cWa"> Me dijo que quiere novedades por WhatsApp</label></div>`;
   }
   function cambiarPagoSheet(id) {
     const c = S.comandas.find((x) => x.id === id); if (!c) return;
@@ -469,7 +732,37 @@
       ${c.descuento - (c.codigo_monto || 0) > 0 ? `<div class="pt-r"><span>Descuento</span><span>−${money(c.descuento - (c.codigo_monto || 0))}</span></div>` : ""}<hr>
       <div class="pt-r pt-t"><span>TOTAL</span><span>${money(c.total)}</span></div>${c.pagado ? `<div class="pt-r"><span>${esc(c.pago || "")}</span><span></span></div>` : ""}
       ${c.paga_con ? `<div class="pt-r"><span>Pagó con</span><span>${money(c.paga_con)}</span></div><div class="pt-r"><span>Vuelto</span><span>${money(c.paga_con - c.total)}</span></div>` : ""}
-      <hr><div class="pt-m">No válido como factura · ¡Gracias!</div></div>`;
+      ${c.sellos ? `<hr><div class="pt-m">Setto Club: sumaste ${c.sellos} sello${c.sellos === 1 ? "" : "s"} · ${ult4(c.phone)}</div>` : ""}
+      ${fiscalHtml(c)}
+      ${qrResenaHtml(c)}
+      <hr><div class="pt-m">¡Gracias!</div></div>`;
+  }
+  // datos de la factura C (RG 4291/4892): emisor, número, CAE y QR de ARCA. Sin CAE el ticket no vale como factura.
+  function fiscalHtml(c) {
+    const A = S.arca || {};
+    if (c.factura_estado !== "emitida" || !c.factura_cae || c.estado === "anulada") return `<hr><div class="pt-m">No válido como factura</div>`;
+    const fecha = c.factura_fecha || hoy();
+    const datos = { ver: 1, fecha, cuit: Number(A.cuit), ptoVta: c.factura_pto, tipoCmp: c.factura_tipo || 11, nroCmp: Number(c.factura_nro), importe: c.total, moneda: "PES", ctz: 1, tipoDocRec: 99, nroDocRec: 0, tipoCodAut: "E", codAut: Number(c.factura_cae) };
+    let svg = "";
+    try { const q = window.qrcode(0, "M"); q.addData("https://www.afip.gob.ar/fe/qr/?p=" + btoa(JSON.stringify(datos))); q.make(); svg = q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); } catch (_) {}
+    const f = (iso) => (iso ? String(iso).split("-").reverse().join("/") : "");
+    const cuit = String(A.cuit || "").replace(/^(\d{2})(\d{8})(\d)$/, "$1-$2-$3");
+    return `<hr><div class="pt-fis"><b>FACTURA C</b> · Cód. 011<br>N° ${nroCbte(c.factura_pto, c.factura_nro)} · ${f(fecha)}<br>
+      ${esc(A.razon_social || "")}<br>CUIT ${esc(cuit)} · ${esc(A.condicion || "Responsable Monotributo")}<br>
+      ${A.iibb ? `IIBB ${esc(A.iibb)}<br>` : ""}${A.domicilio ? `${esc(A.domicilio)}<br>` : ""}${A.inicio_actividades ? `Inicio de actividades ${esc(f(A.inicio_actividades))}<br>` : ""}
+      A consumidor final</div>
+      <div class="pt-r"><span>CAE ${esc(c.factura_cae)}</span><span>Vto. ${f(c.factura_cae_vto)}</span></div>
+      ${svg ? `<div class="pt-qr">${svg}</div><div class="pt-m">Comprobante autorizado por ARCA</div>` : ""}
+      ${A.ambiente !== "prod" ? `<div class="pt-m"><b>PRUEBA (homologación) · sin validez</b></div>` : ""}`;
+  }
+  // QR para dejar la reseña de esta compra (066). Sin código (falta la migración) o sin cobrar, no va.
+  function qrResenaHtml(c) {
+    if (!c.resena_code || !c.pagado || c.estado === "anulada" || typeof window.qrcode !== "function") return "";
+    const url = `${location.origin}/listo?local=${encodeURIComponent(c.resena_code)}`;
+    let svg = "";
+    try { const q = window.qrcode(0, "M"); q.addData(url); q.make(); svg = q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); } catch (_) { return ""; }
+    const regalo = S.club.activo !== false && S.club.sello_resena !== false;
+    return `<hr><div class="pt-qr">${svg}</div><div class="pt-m pt-qrt">${regalo ? "¿Primera vez en Setto? Escaneá, dejá tu reseña con un comentario o una foto y te regalamos 1 sello del Club." : "Escaneá y contanos qué tal estuvo."}</div>`;
   }
   function imprimir(c, que) {
     const w = S.print.ancho === 58 ? 58 : 80;
@@ -479,17 +772,90 @@
   }
   function cfgSheet() {
     const P = S.print;
-    openSheet(`<div class="sh"><h3>Impresión en este dispositivo</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
-      <label class="tg"><input type="checkbox" data-pcfg="auto" ${P.auto ? "checked" : ""}> Imprimir la comanda al mandarla a la barra</label>
+    openSheet(`<div class="sh"><h3>Impresión y factura</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <label class="tg"><input type="checkbox" data-pcfg="auto" ${P.auto ? "checked" : ""}> Imprimir la comanda al guardarla</label>
       <label class="tg"><input type="checkbox" data-pcfg="cliente" ${P.cliente ? "checked" : ""}> Imprimir también el ticket del cliente (con precios)</label>
       <div class="og"><span class="eyebrow">Ancho del papel</span><div class="chips">${[58, 80].map((w) => `<button data-pancho="${w}" aria-pressed="${P.ancho === w}">${w} mm</button>`).join("")}</div></div>
       <button class="btn" data-ptest>Imprimir una prueba</button>
-      <p class="hintp">Usa la impresora que tenga configurada este dispositivo. Para que salga sin el cuadro de “Imprimir”, en una compu se abre Chrome con <code>--kiosk-printing</code> y la térmica como predeterminada.</p>`);
+      <p class="hintp">Usa la impresora que tenga configurada este dispositivo. Para que salga sin el cuadro de “Imprimir”, en una compu se abre Chrome con <code>--kiosk-printing</code> y la térmica como predeterminada.</p>
+      ${arcaCfgHtml()}`);
+  }
+  function arcaCfgHtml() {
+    if (S.falta078) return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA</span><p class="muted">Para facturar con ARCA falta correr <b>supabase/migrations/078_arca_factura.sql</b> en el SQL Editor de Supabase.</p></div>`;
+    const A = S.arca;
+    return `<div class="og arcacfg"><span class="eyebrow">Factura electrónica ARCA (para todos los dispositivos)</span>
+      <label class="tg"><input type="checkbox" id="aActivo" ${A.activo ? "checked" : ""}> Facturación activada</label>
+      <p class="hintp">${A.activo ? "Al cobrar se elige “Facturar” o “Sin factura”, y la factura C sale sola." : "Apagada: se cobra igual que siempre y no se emite ninguna factura."}</p>
+      ${A.activo ? `<div class="og"><span class="eyebrow">Al cobrar, por defecto</span><div class="chips">${[[1, "Facturar"], [0, "Sin factura"]].map(([v, l]) => `<button data-adef="${v}" aria-pressed="${!!v === arcaDef()}">${l}</button>`).join("")}</div></div>` : ""}
+      <div class="og"><span class="eyebrow">Ambiente</span><div class="chips">${[["homo", "Prueba (homologación)"], ["prod", "Producción"]].map(([v, l]) => `<button data-aamb="${v}" aria-pressed="${(A.ambiente || "homo") === v}">${l}</button>`).join("")}</div></div>
+      <label class="f">Punto de venta (web services)<input class="inp num" id="aPto" inputmode="numeric" value="${esc(A.pto_vta || "")}" placeholder="Ej. 3"></label>
+      <label class="f">Domicilio comercial<input class="inp" id="aDom" value="${esc(A.domicilio || "")}" maxlength="120"></label>
+      <label class="f">Inicio de actividades<input class="inp" id="aIni" type="date" value="${esc(A.inicio_actividades || "")}"></label>
+      <label class="f">Ingresos Brutos<input class="inp" id="aIibb" value="${esc(A.iibb || "")}" maxlength="40" placeholder="N° o “Exento”"></label>
+      <div class="chips"><button data-aguardar>Guardar datos</button><button data-aprobar>Probar conexión</button></div>
+      <p class="hintp">${esc(A.razon_social || "")} · CUIT ${esc(A.cuit || "")} · ${esc(A.condicion || "")}. El certificado de ARCA va como secreto de Supabase, nunca acá.</p></div>`;
+  }
+  async function guardarArca(cambios) {
+    const v = { ...S.arca, ...cambios };
+    const r = await sb.from("settings").upsert({ key: "arca", value: v, updated_at: new Date().toISOString() });
+    if (r.error) { toast(clean(r.error.message)); return false; }
+    S.arca = v; return true;
+  }
+
+  /* ---------- sumar a alguien al Setto Club a mano (sin compra) ----------
+     La ficha se crea en customers (el equipo puede escribirla, schema.sql); los sellos con add_stamps
+     y el permiso de WhatsApp/Meta con consentimiento_panel, igual que Panel → Club. Sin migración. */
+  let N = null;
+  function clubNuevoSheet() {
+    N = { card: null, seq: 0 };
+    openSheet(`<div class="sh"><h3>Sumar al Setto Club</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <p class="muted">Para anotar a alguien sin que compre ahora. Si compra, poné el celular en la comanda y el sello se suma solo.</p>
+      <div class="og lpf"><label class="f">Celular<input id="nTel" type="tel" inputmode="tel" maxlength="20" placeholder="223 347-1277" autocomplete="off"></label>
+        <label class="f">Sellos<input id="nSellos" class="num" type="number" min="0" max="20" value="0"></label></div>
+      <label class="f">Nombre<input class="inp" id="nNom" maxlength="40" placeholder="Nombre y apellido" autocomplete="off"></label>
+      <div id="nCard" class="cl-h"></div>
+      <label class="tg sm"><input type="checkbox" id="nWa"> Me dijo que quiere novedades por WhatsApp</label>
+      <label class="tg sm"><input type="checkbox" id="nAds"> Me dijo que acepta anuncios de Meta</label>
+      <p class="hintp">Tildalo solo si el cliente te dijo que sí: así entra en las campañas.</p>
+      <div class="oadd"><button class="btn solid big" data-clubok>Sumar al Club</button></div>`);
+    $("#nTel").focus();
+  }
+  let nT;
+  function clubNuevoBuscar() {
+    clearTimeout(nT); if (!N) return; N.card = null;
+    const tel = ($("#nTel") || {}).value || "", box = $("#nCard");
+    if (!telOk(tel)) { if (box) box.textContent = telDig(tel) ? "Seguí escribiendo el número (con característica)." : ""; return; }
+    const seq = ++N.seq;
+    nT = setTimeout(async () => {
+      const r = await sb.rpc("local_club_ver", { p_phone: tel });
+      if (!N || seq !== N.seq) return;
+      const bx = $("#nCard"); if (!bx) return;
+      if (r.error) { bx.textContent = clean(r.error.message); return; }
+      N.card = r.data;
+      bx.innerHTML = r.data.existe ? `Ya está en el Club: <b>${esc(r.data.nombre || "sin nombre")}</b> · <span class="num">${r.data.sellos}/${r.data.meta || 8}</span> sellos${r.data.whatsapp ? " · recibe novedades ✓" : ""}. Si ponés sellos, se le suman.` : "No está en el Club todavía.";
+      const n = $("#nNom"); if (n && !n.value && r.data.nombre) n.value = r.data.nombre;
+    }, 300);
+  }
+  async function clubNuevoGuardar(b) {
+    const tel = $("#nTel").value, nom = ($("#nNom").value || "").replace(/\s+/g, " ").trim().slice(0, 40), sellos = Math.max(0, Math.min(20, parseInt($("#nSellos").value, 10) || 0));
+    if (!telOk(tel)) { toast("Poné el celular con característica"); return $("#nTel").focus(); }
+    const canales = [$("#nWa").checked && "whatsapp", $("#nAds").checked && "meta_ads"].filter(Boolean);
+    b.disabled = true; b.textContent = "Guardando…";
+    try {
+      const k = N && N.card ? N.card : fail(await sb.rpc("local_club_ver", { p_phone: tel }));
+      const phone = k.phone; if (!phone) throw new Error("Número de celular inválido");
+      if (sellos > 0) fail(await sb.rpc("add_stamps", { p_phone: phone, p_nombre: nom || null, p_delta: sellos, p_motivo: "Local · alta a mano" }));
+      else if (!k.existe) fail(await sb.from("customers").insert({ phone, nombre: nom || null, sellos: 0 }));
+      else if (nom && nom !== k.nombre) fail(await sb.from("customers").update({ nombre: nom, updated_at: new Date().toISOString() }).eq("phone", phone));
+      let extra = "";
+      if (canales.length) { const c = fail(await sb.rpc("consentimiento_panel", { p_phone: phone, p_canales: canales })); if ((c.dados_de_baja || []).length) extra = " · se había dado de baja: tiene que escribir ALTA al WhatsApp"; }
+      closeSheet(); toast(`${nom || "Cliente"} ${k.existe ? "actualizado" : "sumado"} al Club${sellos ? ` · +${sellos} sello${sellos === 1 ? "" : "s"}` : ""}${extra}`);
+    } catch (e) { b.disabled = false; b.textContent = "Sumar al Club"; toast(e.message); }
   }
 
   /* ---------- hojas ---------- */
   function openSheet(html) { const sh = $("#sheet"); sh.innerHTML = `<div class="grab"></div>${html}`; sh.hidden = false; $("#sheetBg").hidden = false; document.body.classList.add("sheet-on"); }
-  function closeSheet() { $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; }
+  function closeSheet() { N = null; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; K = null; }
   function whoSheet(first) {
     openSheet(`<div class="sh"><h3>¿Quién atiende?</h3>${first ? "" : '<button class="x" data-close aria-label="Cerrar">✕</button>'}</div>
       <p class="muted">Queda guardado en este dispositivo (es el mismo de la Caja). Las comandas y los cobros figuran a tu nombre.</p>
@@ -509,12 +875,18 @@
     else if (t.id === "tkNota") S.nota = t.value;
     else if (t.id === "tkCod" && S.cod) { S.cod.code = t.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""); if (t.value !== S.cod.code) t.value = S.cod.code; }
     else if (t.id === "tkCodTel" && S.cod) S.cod.phone = t.value;
-    else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, Math.max(0, subtotal() - codMonto())); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; }
+    else if (t.id === "tkTel") { const antes = telDig(S.tel); S.tel = t.value; if (telDig(S.tel) !== antes) { S.wa = false; buscarTarjeta(); } }
+    else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, Math.max(0, subtotal() - codMonto())); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml(); }
+    else if (t.dataset && t.dataset.kname != null && K) { const c = K.cats[+t.dataset.kname]; if (c) c.nombre = t.value; }
+    else if (t.id === "nTel") clubNuevoBuscar();
     else if (t.id === "oNota" && O) O.nota = t.value;
     else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); }
     else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
   document.addEventListener("change", (e) => {
+    if (e.target.id === "tkWa") { S.wa = e.target.checked; return; }
+    if (e.target.id === "aActivo") { const v = e.target.checked; guardarArca({ activo: v }).then((ok) => { if (ok) toast(v ? "Facturación ARCA activada" : "Facturación ARCA apagada"); cfgSheet(); render(); }); return; }
+    if (e.target.id === "lGuardar" && L) { L.guardar = e.target.checked; const bx = $("#lCatBox"); if (bx) bx.hidden = !L.guardar; return; }
     const k = e.target.dataset && e.target.dataset.pcfg; if (!k) return;
     S.print[k] = e.target.checked; ls.set("setto-local-print", S.print);
   });
@@ -522,6 +894,8 @@
     if (e.key === "Escape" && !$("#sheet").hidden && $("#sheet [data-close]")) closeSheet();
     if (e.key === "Enter" && ["lNom", "lPre", "lNota"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-lok]"); if (b && !b.disabled) b.click(); return; }
     if (e.key === "Enter" && ["tkCod", "tkCodTel"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-codok]"); if (b && !b.disabled) b.click(); return; }
+    if (e.key === "Enter" && e.target.id === "kNueva") { e.preventDefault(); const b = $("[data-kadd]"); if (b) b.click(); return; }
+    if (e.key === "Enter" && e.target.id === "cTel") { e.preventDefault(); const b = $("[data-clubc]"); if (b && !b.disabled) b.click(); return; }
     if (e.key === "Enter" && e.target.id === "cCon") { e.preventDefault(); const b = $("[data-cobok]"); if (b && !b.disabled) b.click(); }
   });
   document.addEventListener("click", async (e) => {
@@ -533,10 +907,26 @@
     if (d.who !== undefined) return whoSheet();
     if (d.iam) { S.me = d.iam; localStorage.setItem("setto-caja-yo", S.me); closeSheet(); render(); toast(`Hola, ${S.me}`); return; }
     if (d.cfg !== undefined) return cfgSheet();
+    if (d.arcaemit) { b.disabled = true; await emitirFactura({ id: d.arcaemit }); return comandaSheet(d.arcaemit); }
+    if (d.arcapend !== undefined) return emitirPendientes(b);
+    if (d.adef) { const v = d.adef === "1"; if (await guardarArca({ por_defecto: v })) toast(v ? "Por defecto: facturar" : "Por defecto: sin factura"); return cfgSheet(); }
+    if (d.aamb) { if (await guardarArca({ ambiente: d.aamb })) toast(d.aamb === "prod" ? "ARCA: producción" : "ARCA: prueba"); return cfgSheet(); }
+    if (d.aguardar !== undefined) {
+      const ok = await guardarArca({ pto_vta: parseInt(($("#aPto") || {}).value, 10) || null, domicilio: $("#aDom").value.trim(), inicio_actividades: $("#aIni").value, iibb: $("#aIibb").value.trim() });
+      if (ok) toast("Datos de ARCA guardados"); return cfgSheet();
+    }
+    if (d.aprobar !== undefined) {
+      b.disabled = true; b.textContent = "Probando…";
+      try { const r = await arcaFn({ accion: "estado" }); toast(`ARCA ${r.ambiente === "prod" ? "producción" : "prueba"} OK · pto ${r.pto_vta} · última factura ${r.ultima_factura}`); }
+      catch (e) { toast(e.message); }
+      b.disabled = false; b.textContent = "Probar conexión"; return;
+    }
+    if (d.fact) { const [id, v] = d.fact.split(":"); const c = await rpc("local_facturar", { p_id: id, p_facturar: v === "1" }, (x) => `#${x.numero}: ${x.facturar ? "para facturar" : "sin factura"}`); if (c) { if (arcaOn() && c.factura_estado === "pendiente") await emitirFactura(c); comandaSheet(id); } return; }
     if (d.pancho) { S.print.ancho = +d.pancho; ls.set("setto-local-print", S.print); return cfgSheet(); }
     if (d.ptest !== undefined) return imprimir({ numero: 0, nombre: "Prueba", created_at: new Date().toISOString(), registro: S.me || "Setto", pagado: true, pago: "Efectivo", total: 5000, descuento: 0, items: [{ qty: 1, nombre: "Caramel Vanilla Dirty", size: "16 oz", detalle: "Leche de avena · Sin hielo", nota: "poco dulce", subtotal: 5000 }] }, "ambos");
     if (d.fs !== undefined) { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (_) {} return; }
     /* tickear */
+    if (d.cscroll) { const el = $(".cats"); if (el) el.scrollBy({ left: +d.cscroll * Math.max(200, el.clientWidth * 0.7), behavior: "smooth" }); return; }
     if (d.cat) { S.cat = d.cat; ls.set("setto-local-cat", S.cat); return vTickear(); }
     if (d.p) {
       const p = find(d.p); if (!p || !vendible(p)) return;
@@ -545,11 +935,39 @@
     }
     if (d.lp) {
       const x = findLp(d.lp); if (!x) return;
-      if (S.editLocal) return abrirLibre(null, x);
+      if (S.editCats) return abrirLibre(null, x);
       return sumar({ id: "lp:" + x.id, tipo: "lp", lp: x.id, nombre: x.nombre, precio: x.precio, qty: 1, nota: "" });
     }
-    if (d.otro !== undefined) return abrirLibre(null, null);
-    if (d.lpedit !== undefined) { S.editLocal = !S.editLocal; return vTickear(); }
+    if (d.otro !== undefined) return abrirLibre(null, null, S.editCats);
+    /* ordenar categorías */
+    if (d.catsedit !== undefined) { S.editCats = !S.editCats; K = null; return vTickear(); }
+    if (d.catsman !== undefined) { K = null; return catsSheet(); }
+    if (d.pedit) { const p = find(d.pedit); if (p) prodCatSheet(p); return; }
+    if (d.pcat) { const k = $("#sheet").dataset.pk; if (!k) return; b.disabled = true; const ok = await moverA(k, d.pcat); if (ok) { closeSheet(); const c = catsCfg().cats.find((x) => x.id === d.pcat); toast(`Pasó a ${c ? c.nombre : "otra categoría"}`); vTickear(); } else b.disabled = false; return; }
+    if (d.lcat && L) { L.cat = d.lcat; document.querySelectorAll("#sheet [data-lcat]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.lcat === L.cat))); return; }
+    if (K) {
+      if (d.kmove) { const [i, n] = d.kmove.split(":").map(Number), j = i + n; if (j < 0 || j >= K.cats.length) return; [K.cats[i], K.cats[j]] = [K.cats[j], K.cats[i]]; return catsSheet(); }
+      if (d.kdel) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Seguro?"; return; } K.cats.splice(+d.kdel, 1); return catsSheet(); }
+      if (d.kadd !== undefined) {
+        const n = (($("#kNueva") || {}).value || "").replace(/\s+/g, " ").trim().slice(0, 30); if (!n) { toast("Escribí el nombre"); return $("#kNueva").focus(); }
+        if (K.cats.some((c) => c.nombre.toLowerCase() === n.toLowerCase())) return toast("Ya hay una con ese nombre");
+        let id = slug(n); while (K.cats.some((c) => c.id === id)) id += "-2";
+        const iOtros = K.cats.findIndex((c) => c.id === "otros"); K.cats.splice(iOtros >= 0 ? iOtros : K.cats.length, 0, { id, nombre: n }); return catsSheet();
+      }
+      if (d.ksave !== undefined) {
+        if (!K.cats.length) return toast("Dejá al menos una categoría");
+        b.disabled = true; const cfg = catsCfg(); cfg.cats = K.cats;
+        if (await guardarCats(cfg, "Categorías guardadas")) { K = null; closeSheet(); return vTickear(); }
+        b.disabled = false; return;
+      }
+      if (d.kreset !== undefined) {
+        if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Se borran tus categorías y lo que moviste. ¿Seguro?"; return; }
+        b.disabled = true; if (await guardarCats({ cats: CATS_BASE.map(([id, nombre]) => ({ id, nombre })), asign: {} }, "Categorías de siempre")) { S.lcats = null; K = null; closeSheet(); return vTickear(); } b.disabled = false; return;
+      }
+    }
+    /* sumar a alguien al Club a mano */
+    if (d.clubnew !== undefined) return clubNuevoSheet();
+    if (d.clubok !== undefined) return clubNuevoGuardar(b);
     if (d.edit) { const l = S.ticket[+d.edit]; if (l && l.tipo) return abrirLibre(+d.edit, null); const p = l && find(l.id); if (p) abrirOpciones(p, +d.edit); return; }
     if (d.q) { const [i, n] = d.q.split(":").map(Number); const l = S.ticket[i]; if (!l) return; l.qty += n; if (l.qty <= 0) S.ticket.splice(i, 1); else l.qty = Math.min(50, l.qty); guardarTicket(); return redrawTicket(); }
     if (d.tkclear !== undefined) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Vaciar? Tocá de nuevo"; return; } S.ticket = []; S.desc = 0; S.verDesc = false; S.cod = null; S.nombre = ""; S.nota = ""; guardarTicket(); return redrawTicket(); }
@@ -591,23 +1009,36 @@
     if (C) {
       if (d.pago) { C.pago = d.pago; if (d.pago !== "efectivo") C.con = null; return drawCobro(); }
       if (d.con) { C.con = C.con === +d.con ? null : +d.con; return drawCobro(); }
+      if (d.cfact !== undefined) { C.facturar = d.cfact === "1"; return drawCobro(); }
       if (d.cobok !== undefined) return C.comanda ? cobrarExistente(C.pago, C.con) : enviar(C.pago, C.con);
     }
-    /* barra y hoy */
-    if (d.est) { const [id, est] = d.est.split(":"); b.disabled = true; const c = await rpc("local_estado", { p_id: id, p_estado: est }, (x) => (est === "lista" ? `#${x.numero} lista` : est === "entregada" ? `#${x.numero} entregada` : `#${x.numero} vuelve a la barra`)); if (c && !$("#sheet").hidden) closeSheet(); return render(); }
+    /* pedidos y hoy */
+    if (d.est) { const [id, est] = d.est.split(":"); b.disabled = true; const c = await rpc("local_estado", { p_id: id, p_estado: est }, (x) => (est === "entregada" ? `#${x.numero} entregado ✓` : `#${x.numero} reabierto`)); if (c && !$("#sheet").hidden) closeSheet(); return render(); }
     if (d.reimp) { const c = S.comandas.find((x) => x.id === d.reimp); if (c) imprimir(c, "comanda"); return; }
     if (d.reimpcli) { const c = S.comandas.find((x) => x.id === d.reimpcli); if (c) imprimir(c, "cliente"); return; }
     if (d.com) return comandaSheet(d.com);
+    if (d.canje) return canjear(d.canje, b);
+    if (d.clubc) {
+      const tel = ($("#cTel") || {}).value || ""; if (!telOk(tel)) { toast("Poné el celular con característica"); const i = $("#cTel"); if (i) i.focus(); return; }
+      b.disabled = true;
+      try {
+        const r = await anotarClub({ id: d.clubc }, tel, ($("#cWa") || {}).checked);
+        const c = r.comanda, k = r.tarjeta; render();
+        toast(c.sellos ? `+${c.sellos} sello · ${k.sellos}/${k.meta}` : c.pagado ? "Anotado, pero no suma sello (compra mínima o Club apagado)" : "Anotado: el sello se suma al cobrar");
+        if (c.sellos && k.sellos >= k.meta) premioSheet(k); else comandaSheet(c.id);
+      } catch (err) { b.disabled = false; toast(err.message); }
+      return;
+    }
     if (d.cobrarc) { const c = S.comandas.find((x) => x.id === d.cobrarc); if (c) cobrarSheet(c); return; }
     if (d.cambpago) return cambiarPagoSheet(d.cambpago);
     if (d.cpago) { if (!needMe()) return; const [id, k] = d.cpago.split(":"); const c = await rpc("local_cambiar_pago", { p_id: id, p_pago: k, p_quien: S.me }, (x) => `#${x.numero}: ${x.pago}`); if (c) { closeSheet(); render(); } return; }
     if (d.anular) {
       if (!needMe()) return;
       const mot = ($("#anMot") || {}).value || ""; if (!mot.trim()) { toast("Contá por qué se anula"); const i = $("#anMot"); if (i) i.focus(); return; }
-      b.disabled = true; const c = await rpc("local_anular", { p_id: d.anular, p_motivo: mot.trim(), p_quien: S.me }, (x) => `#${x.numero} anulada`); if (c) { closeSheet(); render(); } else b.disabled = false; return;
+      b.disabled = true; const c = await rpc("local_anular", { p_id: d.anular, p_motivo: mot.trim(), p_quien: S.me }, (x) => `#${x.numero} anulada`); if (c) { closeSheet(); render(); if (arcaOn() && c.nc_estado === "pendiente") emitirFactura(c); } else b.disabled = false; return;
     }
   });
-  window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (["tickear", "barra", "hoy"].includes(v) && v !== S.view) go(v); });
+  window.addEventListener("hashchange", () => { const v = vistaDe(location.hash.slice(1)); if (v && v !== S.view) go(v); });
 
   start();
 })();

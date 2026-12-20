@@ -73,7 +73,7 @@
     giftcards: { t: "¿Para regalar? Las gift cards llegan por link 🎁", a: [["Regalar", () => document.getElementById("gchBuy")?.click()]] },
     club:      { t: "Cada pedido web suma un sello. ¡Con la tarjeta llena hay premio!", a: [] },
     stickers:  { t: "Llevame a tus chats: mis stickers son gratis 😄", a: [] },
-    ubicacion: { t: "Si retirás, acá nos encontrás 📍", a: [] },
+    ubicacion: { t: "Acá está nuestro local 📍", a: [] },
     faq:       { t: "¿Te quedó alguna duda? Escribinos.", a: [["WhatsApp", wa]] },
   };
   const cartTip = () => { const n = items(); return n ? { t: `Tenés ${n} ${n === 1 ? "cosa" : "cosas"} en tu pedido. ¿Lo terminamos?`, a: [["Ver mi pedido", abrirPedido]] } : null; };

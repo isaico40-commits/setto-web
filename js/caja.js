@@ -67,7 +67,7 @@
     f: { tipo: "todos", cuenta: "todas", q: "", anul: false },
     verHechas: false,
     csel: new Set(), clug: localStorage.getItem("setto-caja-lugar") || "", cnuevo: false, cdraft: "",
-    r: { modo: "semana", socio: "todos", ref: hoy() },
+    r: { modo: "semana", socio: "todos", ref: hoy(), antes: false },
   };
   const cuentaN = (id) => (S.cuentas.find((c) => c.id === id) || {}).nombre || id || "—";
   const socioN = (id) => (S.socios.find((c) => c.id === id) || {}).nombre || id || "—";
@@ -132,6 +132,18 @@
     // reservado en pedidos web pendientes y disponible en la web (si falla, la pestaña sigue igual)
     try { const { data } = await sb.rpc("caja_stock_reservas"); S.reservas = {}; (data || []).forEach((x) => (S.reservas[x.item_id] = x)); } catch (_) { S.reservas = {}; }
     stockApplyLocal();
+    // qué ítem de stock es qué insumo de Costos (descartables y materias primas) y el último precio de cada uno
+    try {
+      const [rows, ins, pre] = await Promise.all([
+        sb.from("caja_stock_items").select("id,legacy_id,activo"),
+        sb.from("costo_insumos").select("id,nombre,tipo,unidad,paquete,activo").order("orden"),
+        sb.from("costo_precio_actual").select("insumo_id,por_unidad"),
+      ]);
+      S.stockRows = fail(rows); S.stockLid = {}; S.stockRows.forEach((x) => (S.stockLid[x.id] = x.legacy_id));
+      S.ins = fail(ins); S.insMap = {}; S.ins.forEach((x) => (S.insMap[x.id] = x));
+      S.insPre = {}; (pre.data || []).forEach((x) => (S.insPre[x.insumo_id] = Number(x.por_unidad)));
+      S.insErr = "";
+    } catch (e) { S.stockRows = S.stockRows || []; S.stockLid = S.stockLid || {}; S.ins = S.ins || []; S.insMap = S.insMap || {}; S.insPre = S.insPre || {}; S.insErr = "No pude leer los insumos de Costos: " + e.message; }
     // carta (para elegir qué se vendió) y qué producto de stock es cada mochi; si falla, la entrada se carga como antes
     try {
       const [p, l] = await Promise.all([
@@ -257,7 +269,7 @@
 
       <h2 class="h2">Socios <small>${deben.length ? "Setto les debe" : "Nadie tiene plata puesta"}</small><span class="mores"><button class="more" data-go="inversion">Inversión</button><button class="more" data-go="retiros">Retiros</button></span></h2>
       <div class="deudas">${S.deudas.map((d) => `<div class="deuda"><span class="av">${esc(d.nombre[0])}</span>
-          <span class="t"><b>${esc(d.nombre)}</b>${Number(d.retirado) ? `Retiró ${fmt(d.retirado)} de ganancias` : "Sin retiros"}</span>
+          <span class="t"><b>${esc(d.nombre)}</b>${(() => { const r = (S.retiros || []).filter((m) => m.socio_id === d.id && retVale(m)).reduce((a, m) => a + Number(m.monto), 0); return r ? `Retiró ${fmt(r)} desde el ${CORTE_TXT}` : `Sin retiros desde el ${CORTE_TXT}`; })()}</span>
           <span class="m num ${d.le_debemos >= 1 ? "pend" : ""}">${d.le_debemos >= 1 ? fmt(d.le_debemos) : d.le_debemos <= -1 ? "debe " + fmt(d.le_debemos) : "al día"}</span>
           ${d.le_debemos >= 1 ? `<button data-devolver="${esc(d.id)}">Devolver</button>` : ""}</div>`).join("")}</div>
       ${costos ? costos.linkHTML() : ""}
@@ -323,6 +335,9 @@
   }
 
   /* ---------- RETIROS (por semana o mes, por socio) ---------- */
+  /* Inauguración del local: los retiros de socios arrancan de cero desde este día (los anteriores siguen guardados y se ven con "Ver antes"). */
+  const CORTE_RET = "2026-12-16", CORTE_TXT = "16/12";
+  const retVale = (m) => m.estado === "activo" && m.fecha >= CORTE_RET;
   const fd = (d) => { const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd); };
   const iso = (dt) => dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
   const lunes = (d) => { const t = fd(d); t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return iso(t); };
@@ -340,7 +355,8 @@
     const R = S.r, act = perDe(hoy(), R.modo), cur = perDe(R.ref, R.modo);
     const socs = S.socios.filter((s) => s.activo || S.retiros.some((m) => m.socio_id === s.id));
     const verSocs = R.socio === "todos" ? socs : socs.filter((s) => s.id === R.socio);
-    const todos = S.retiros.filter((m) => m.estado === "activo" && (R.socio === "todos" || m.socio_id === R.socio));
+    const todos = S.retiros.filter((m) => (R.antes ? m.estado === "activo" : retVale(m)) && (R.socio === "todos" || m.socio_id === R.socio));
+    const nAntes = S.retiros.filter((m) => m.estado === "activo" && m.fecha < CORTE_RET).length, tope = !R.antes && cur <= perDe(CORTE_RET, R.modo);
     const enPer = todos.filter((m) => perDe(m.fecha, R.modo) === cur).sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.created_at < b.created_at ? 1 : -1));
     const suma = (ms, sid) => ms.filter((m) => !sid || m.socio_id === sid).reduce((a, m) => a + Number(m.monto), 0);
     const tot = suma(enPer), mx = Math.max(1, ...verSocs.map((s) => suma(enPer, s.id)));
@@ -358,8 +374,9 @@
       <h1 class="h1">Retiros de socios</h1>
       <div class="filters">${chip("modo", "semana", "Por semana")}${chip("modo", "mes", "Por mes")}</div>
       <div class="filters">${chip("socio", "todos", "Todos")}${socs.map((s) => chip("socio", s.id, s.nombre)).join("")}</div>
-      <div class="rhead"><span class="mesnav"><button data-rper="-1" aria-label="Período anterior">‹</button><b>${esc(R.modo === "semana" && cur === act ? "Esta semana" : perNombre(cur, R.modo))}</b><button data-rper="1" aria-label="Período siguiente" ${cur >= act ? "disabled" : ""}>›</button></span>
+      <div class="rhead"><span class="mesnav"><button data-rper="-1" aria-label="Período anterior" ${tope ? "disabled" : ""}>‹</button><b>${esc(R.modo === "semana" && cur === act ? "Esta semana" : perNombre(cur, R.modo))}</b><button data-rper="1" aria-label="Período siguiente" ${cur >= act ? "disabled" : ""}>›</button></span>
         ${cur !== act ? `<button class="more" data-rhoy>Volver a hoy</button>` : ""}</div>
+      <p class="kpinote rcorte">${R.antes ? `Mostrando también los retiros de antes de la inauguración.` : `Desde la inauguración (${CORTE_TXT}) los retiros arrancan de cero.`}${nAntes ? ` <button class="more" data-rantes>${R.antes ? "Ver solo desde el " + CORTE_TXT : `Ver los ${nAntes} de antes`}</button>` : ""}</p>
       ${R.modo === "semana" ? `<p class="kpinote" style="margin-top:0">Lunes a domingo · ${esc(perNombre(cur, "semana"))}</p>` : ""}
       <div class="rsoc">${verSocs.map((s) => { const v = suma(enPer, s.id), n = enPer.filter((m) => m.socio_id === s.id).length;
         return `<div class="rs"><span class="av">${esc(s.nombre[0])}</span><span class="t"><b>${esc(s.nombre)}</b><span>${n ? `${n} retiro${n > 1 ? "s" : ""}` : "Sin retiros"}</span></span>
@@ -379,7 +396,7 @@
       <div class="toolsrow"><button class="ghost" data-rcsv>Descargar retiros (CSV)</button></div>`;
   }
   function csvRetiros() {
-    const R = S.r, rows = S.retiros.filter((m) => m.estado === "activo" && (R.socio === "todos" || m.socio_id === R.socio)).slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+    const R = S.r, rows = S.retiros.filter((m) => (R.antes ? m.estado === "activo" : retVale(m)) && (R.socio === "todos" || m.socio_id === R.socio)).slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [["Fecha", "Semana (lunes)", "Mes", "Socio", "Monto", "Cuenta", "Detalle", "Cargó"].map(q).join(";")].concat(rows.map((m) =>
       [m.fecha, lunes(m.fecha), mesDe(m.fecha), socioN(m.socio_id), String(m.monto).replace(".", ","), cuentaN(m.cuenta_id), m.detalle, m.registro].map(q).join(";")));
@@ -566,7 +583,7 @@
       const mo = mochisDe(D.items), mids = Object.keys(mo);
       /* los mochis vendidos salen siempre del Café */
       const stk = mids.length ? `<div class="preview">${mids.map((pid) => { const it = stockItem(pid), p = prodPor(pid); if (!it) return `<div>${esc(p ? nombreDe(p) : pid)}: <span class="muted">sin stock vinculado, no se descuenta</span></div>`;
-          const a = it.cafe, b = editId ? null : a - mo[pid]; return `<div>${esc(it.nombre)} en Café: <b>${a}</b>${b === null ? ` <span class="muted">(se rehace al guardar: −${mo[pid]})</span>` : ` → <b class="${b < 0 ? "neg" : ""}">${b}</b>${b < 0 ? ' <span class="muted">queda en negativo: revisá el stock</span>' : ""}`}</div>`; }).join("")}</div>` : "";
+          const a = it.cafe, b = editId ? null : a - mo[pid]; return `<div>${esc(it.nombre)} en stock: <b>${a}</b>${b === null ? ` <span class="muted">(se rehace al guardar: −${mo[pid]})</span>` : ` → <b class="${b < 0 ? "neg" : ""}">${b}</b>${b < 0 ? ' <span class="muted">queda en negativo: revisá el stock</span>' : ""}`}</div>`; }).join("")}</div>` : "";
       return `<div class="fl vend"><span>¿Qué se vendió?</span>
         ${lineas ? `<div class="vls">${lineas}</div>` : `<p class="hintp">Tocá los productos. El precio sale de la carta y lo podés cambiar.</p>`}
         <div class="vpick">${grupos}</div>
@@ -733,7 +750,7 @@
       <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:12px"><span class="bigamt num ${an ? "" : ""}" style="${an ? "text-decoration:line-through;color:var(--tachado)" : ""}">${im.txt}</span><span class="muted">${esc(im.sub)}</span></div>
       <dl class="dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       ${(m.items || []).length ? `<div class="vdet"><b>Qué se vendió</b>${m.items.map((l) => `<div><span>${esc(lineaTxt(l))}</span><span class="num">${fmt((Number(l.qty) || 0) * (Number(l.precio) || 0))}</span></div>`).join("")}
-        ${(() => { const nm = Object.values(mochisDe(m.items)).reduce((a, b) => a + b, 0); return nm ? `<p class="hintp">${an ? "Los mochis volvieron al stock al anularla." : `Descontó ${nm} mochi${nm > 1 ? "s" : ""} del stock del Café.`}</p>` : ""; })()}</div>` : ""}
+        ${(() => { const nm = Object.values(mochisDe(m.items)).reduce((a, b) => a + b, 0); return nm ? `<p class="hintp">${an ? "Los mochis volvieron al stock al anularla." : `Descontó ${nm} mochi${nm > 1 ? "s" : ""} del stock.`}</p>` : ""; })()}</div>` : ""}
       ${/^pedido:/.test(m.legacy_id || "") && /STT-\w+/.test(m.detalle || "") ? `<a class="btn" style="margin-top:12px" href="panel.html#pedidos/${an ? "cancelado" : "entregado"}/${encodeURIComponent((m.detalle.match(/STT-\w+/) || [""])[0])}">Ver el pedido en el panel →</a>` : ""}
       <div id="mlog" style="margin-top:14px"></div>
       ${an ? "" : `<div class="btnrow" style="margin-top:16px"><button class="btn" data-edit="${m.id}">Editar</button>${m.tipo !== "ajuste" ? `<button class="btn" data-dup="${m.id}">Repetir</button>` : ""}<button class="btn danger" data-anular="${m.id}">Anular</button></div>`}`);
@@ -801,21 +818,90 @@
   }
 
   /* ---------- STOCK ---------- */
-  const LUG = { cafe: "Café", produ: "Produ" };
+  /* Pestañas: Mochis (lo de siempre), Descartables y Materias primas.
+     Descartables y materias primas son los insumos de Costos: cada ítem de
+     stock queda atado a su insumo con legacy_id "insumo:<id>" (sin migración:
+     el tipo del insumo, packaging o materia, decide la pestaña). Se cuentan en
+     la unidad del insumo (g, ml o u) y se muestran en kg / l cuando conviene. */
+  const STABS = [["mochi", "Mochis"], ["desc", "Descartables"], ["mat", "Materias primas"]];
+  const INS_RE = /^insumo:([0-9a-f-]{36})$/i;
+  const nfmt = (n) => Number(n || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 });
+  const qty = (n, u) => {
+    const v = Number(n) || 0, a = Math.abs(v), s = v < 0 ? "−" : "";
+    if ((u === "g" || u === "ml") && a >= 1000) return s + nfmt(a / 1000) + (u === "g" ? " kg" : " l");
+    return s + nfmt(a) + " " + (u === "u" ? "u" : u);
+  };
+  const insId = (it) => { const m = INS_RE.exec((S.stockLid || {})[it.id] || ""); return m ? m[1] : null; };
+  const insDe = (it) => { const id = insId(it); return id ? (S.insMap || {})[id] || { id, nombre: it.nombre, tipo: "materia", unidad: ["g", "ml", "u"].includes(it.unidad) ? it.unidad : "u", paquete: null, activo: true } : null; };
+  const catDe = (it) => { const i = insDe(it); return i ? (i.tipo === "packaging" ? "desc" : "mat") : "mochi"; };
+  const uDe = (it) => (insDe(it) || {}).unidad || "u";
+  const nomDe = (it) => { const i = insDe(it); return i && S.insMap && S.insMap[i.id] ? i.nombre : it.nombre; };
+  // de a cuánto suman/restan los botones rápidos: 1 en unidades, 1 paquete en g/ml
+  const pasoDe = (it) => { const i = insDe(it); if (!i) return 1; if (i.unidad === "u") return 1; return Math.max(1, Math.round(Number(i.paquete) || (i.unidad === "g" ? 1000 : 1000))); };
+  const sfmt = (it, n) => (insDe(it) ? qty(n, uDe(it)) : String(n));
+  if (!S.stab) { const t = location.hash.slice(1).split("/"); S.stab = t[0] === "stock" && STABS.some(([k]) => k === t[1]) ? t[1] : "mochi"; }
+  // insumos de Costos de esta pestaña que todavía no están en el stock
+  const pendientesDe = (cat) => {
+    const ya = new Set((S.stockRows || []).map((r) => (INS_RE.exec(r.legacy_id || "") || [])[1]).filter(Boolean)); // los ocultados a mano no vuelven a aparecer acá
+    return (S.ins || []).filter((i) => i.activo && (cat === "desc" ? i.tipo === "packaging" : i.tipo !== "packaging") && !ya.has(i.id));
+  };
+  const valorDe = (it) => { const i = insDe(it), p = i && (S.insPre || {})[i.id]; return p == null ? null : (it.cafe + it.produ) * p; };
+
+  /* Un solo stock (Isa, 19/12): lo que quedó en Produ pasa al Café, que es el que mira la web y del que salen las ventas */
+  async function stockUnificar() {
+    const xs = S.stock.filter((i) => i.produ !== 0);
+    if (!xs.length || !S.me || S.unif) return;
+    S.unif = true;
+    try {
+      for (const i of xs) await sb.rpc("caja_stock_traslado", i.produ > 0
+        ? { p_item: i.id, p_desde: "produ", p_hacia: "cafe", p_cant: i.produ, p_registro: S.me }
+        : { p_item: i.id, p_desde: "cafe", p_hacia: "produ", p_cant: -i.produ, p_registro: S.me }).then(fail);
+      await loadAll(); if (S.view === "stock") vStock();
+    } catch (_) { S.unif = false; }
+  }
   function vStock() {
-    const items = S.stock.filter((i) => i.activo);
-    $("#view").innerHTML = `<h1 class="h1">Stock</h1>
-      <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes, trasladar o corregir, tocá <b>Más</b>.</p>
+    stockUnificar();
+    const all = S.stock.filter((i) => i.activo), cat = S.stab;
+    const items = all.filter((i) => catDe(i) === cat);
+    const lowN = (c) => all.filter((i) => catDe(i) === c && i.minimo > 0 && i.cafe + i.produ <= i.minimo).length;
+    const tabs = `<div class="seg stabs">${STABS.map(([k, l]) => { const n = lowN(k); return `<button type="button" data-stab="${k}" aria-pressed="${cat === k}">${l}${n ? ` <span class="stlow">${n}</span>` : ""}</button>`; }).join("")}</div>`;
+    if (cat === "mochi") {
+      $("#view").innerHTML = `<h1 class="h1">Stock</h1>${tabs}
+      <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes o corregir, tocá <b>Más</b>.</p>
       <div class="stk">${items.map((i) => {
         const low = i.minimo > 0 && i.cafe + i.produ <= i.minimo;
         return `<div class="sitem ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(i.nombre)}</b>${low ? '<span class="pri urg">poco</span>' : ""}<button data-smas="${i.id}">Más</button></div>
-          <div class="places">${["cafe", "produ"].map((l) => `<div class="place"><span class="n"><span>${LUG[l]}</span><b class="num">${i[l]}</b></span>
-            <span class="stp"><button data-sq="${i.id}|${l}|-1" aria-label="Restar uno en ${LUG[l]}">−</button><button class="p" data-sq="${i.id}|${l}|1" aria-label="Sumar uno en ${LUG[l]}">+</button></span></div>`).join("")}</div>
+          <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${i.cafe + i.produ}</b></span>
+            <span class="stp"><button data-sq="${i.id}|cafe|-1" aria-label="Restar uno">−</button><button class="p" data-sq="${i.id}|cafe|1" aria-label="Sumar uno">+</button></span></div></div>
           ${(() => { const rv = (S.reservas || {})[i.id]; return rv ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""; })()}
           ${i.actualizado ? `<span class="hintp">Último cambio ${cuando(i.actualizado)}</span>` : ""}</div>`;
       }).join("") || `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>No hay productos en el stock.</span></div>`}</div>
       <div class="toolsrow"><button class="ghost" data-snew>+ Agregar producto</button><button class="ghost" data-shist>Ver últimos cambios</button><a class="ghost" href="panel.html#ajustes/stock_web">Cómo se ve en la web →</a></div>`;
+      return;
+    }
+    const pend = pendientesDe(cat), nom = cat === "desc" ? "descartable" : "materia prima";
+    const orden = items.slice().sort((a, b) => nomDe(a).localeCompare(nomDe(b), "es"));
+    const val = items.map(valorDe), conV = val.filter((v) => v != null), lowC = lowN(cat);
+    $("#view").innerHTML = `<h1 class="h1">Stock</h1>${tabs}
+      <p class="muted" style="font-size:.88rem;margin-bottom:12px">${cat === "desc" ? "Vasos, tapas, blisters y bolsas." : "Leche, frutillas, matcha y todo lo que usan las recetas."} <b>+</b> suma una compra y <b>−</b> descuenta lo que se usó. Una vez por semana tocá <b>Más → Contar</b> para corregir con lo que hay de verdad.</p>
+      ${S.insErr ? `<p class="note">${esc(S.insErr)}</p>` : ""}
+      ${items.length ? `<div class="stsum"><span><b>${items.length}</b> ${cat === "desc" ? "descartables" : "materias primas"}</span>${lowC ? `<span class="neg"><b>${lowC}</b> para reponer</span>` : `<span>Nada para reponer</span>`}${conV.length ? `<span>Vale aprox. <b>${fmt(Math.round(conV.reduce((a, b) => a + b, 0)))}</b>${conV.length < items.length ? ` <small>(${conV.length} con precio)</small>` : ""}</span>` : ""}</div>` : ""}
+      ${pend.length ? `<div class="stpend"><b>${pend.length === 1 ? "1 insumo de Costos todavía no está" : pend.length + " insumos de Costos todavía no están"} en el stock</b>
+        <div class="chips">${pend.map((i) => `<button type="button" class="chip" data-straer="${i.id}">+ ${esc(i.nombre)}</button>`).join("")}</div>
+        <button class="btn solid" data-straer="todos">Traer ${pend.length === 1 ? "ese" : `los ${pend.length}`} al stock</button>
+        <p class="hintp">Arrancan en 0. Después contá lo que hay con <b>Más → Contar</b>.</p></div>` : ""}
+      <div class="stk">${orden.map((i) => {
+        const low = i.minimo > 0 && i.cafe + i.produ <= i.minimo, u = uDe(i), ins = insDe(i), paso = pasoDe(i), v = valorDe(i);
+        const pl = paso === 1 ? "1" : qty(paso, u);
+        return `<div class="sitem ins ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(nomDe(i))}</b>${low ? '<span class="pri urg">reponer</span>' : ""}<button data-smas="${i.id}">Más</button></div>
+          <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${qty(i.cafe + i.produ, u)}</b></span>
+            <span class="stp wide"><button data-sq="${i.id}|cafe|-${paso}" aria-label="Restar ${pl}">−${pl}</button><button class="p" data-sq="${i.id}|cafe|${paso}" aria-label="Sumar ${pl}">+${pl}</button></span></div></div>
+          ${(() => { const h = [ins && Number(ins.paquete) > 1 && i.cafe + i.produ >= Number(ins.paquete) ? `≈ ${nfmt((i.cafe + i.produ) / Number(ins.paquete))} paq. de ${qty(ins.paquete, u)}` : "", i.minimo > 0 ? `avisa con ${qty(i.minimo, u)}` : "", v != null && v > 0 ? `vale ${fmt(Math.round(v))}` : "", i.actualizado ? cuando(i.actualizado) : ""].filter(Boolean).join(" · "); return h ? `<span class="hintp">${h}</span>` : ""; })()}</div>`;
+      }).join("") || (pend.length ? "" : `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>No hay ${cat === "desc" ? "descartables" : "materias primas"} en el stock.</span></div>`)}</div>
+      <div class="toolsrow"><button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button><button class="ghost" data-go="costos" data-ktab="insumos">Precios en Costos →</button></div>`;
   }
+  function stockTab(t) { S.stab = t; history.replaceState(null, "", "#stock" + (t === "mochi" ? "" : "/" + t)); vStock(); window.scrollTo(0, 0); }
+
   /* Los + y − se juntan: cada toque cambia el número al instante y recién
      cuando paran de tocar (STOCK_WAIT ms) se guarda un solo movimiento con el
      total. Así varios toques seguidos no se pisan ni hacen una llamada cada uno. */
@@ -831,11 +917,23 @@
       if (it) it[lugar] += m === stockPend ? m[k].delta : m[k];
     }));
   }
+  // motivo con que se guarda un movimiento. Los insumos nunca van como "venta" (el Dashboard cuenta esas como mochis vendidos)
+  const movDe = (it, d, motivo) => {
+    if (!insDe(it)) return { motivo: motivo || (d > 0 ? "produccion" : "venta") };
+    if (d > 0) return { motivo: "produccion", nota: "Compra" };
+    if (motivo === "merma") return { motivo: "merma" };
+    if (motivo === "otro") return { motivo: "otro" };
+    return { motivo: "otro", nota: "Uso" };
+  };
   function stockQuick(item, lugar, d) {
     if (!needMe()) return;
     const it = S.stock.find((x) => x.id === item);
     if (!it) return;
-    if (d < 0 && it[lugar] + d < 0) return toast(`No hay en ${LUG[lugar]}. Usá Más → Contar si el número está mal.`);
+    const tot = it.cafe + it.produ;
+    if (d < 0 && tot + d < 0) {
+      if (!insDe(it) || tot <= 0) return toast(`No hay stock. Usá Más → Contar si el número está mal.`);
+      d = -tot; // insumos: si queda menos que un paquete, saca lo que queda
+    }
     const k = `${item}|${lugar}`, p = stockPend[k] || (stockPend[k] = { delta: 0, t: 0 });
     p.delta += d; it[lugar] += d;
     if (S.view === "stock") vStock();
@@ -851,51 +949,145 @@
     const [item, lugar] = k.split("|"), d = p.delta, it = S.stock.find((x) => x.id === item);
     stockFly[k] = d;
     try {
-      fail(await sb.from("caja_stock_mov").insert({ item_id: item, lugar, delta: d, motivo: d > 0 ? "produccion" : "venta", registro: S.me }));
-      toast(`${it ? it.nombre : "Stock"}: ${sgn(d)} en ${LUG[lugar]}`);
+      fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: item, lugar, delta: d, registro: S.me }, movDe(it || {}, d))));
+      toast(`${it ? nomDe(it) : "Stock"}: ${it && insDe(it) ? (d > 0 ? "+" : "−") + qty(Math.abs(d), uDe(it)) : sgn(d)}`);
     } catch (e) {
       if (it) it[lugar] -= d;
       if (S.view === "stock") vStock();
-      toast(`No se guardó ${sgn(d)} de ${it ? it.nombre : "stock"}: ${e.message}`);
+      toast(`No se guardó ${sgn(d)} de ${it ? nomDe(it) : "stock"}: ${e.message}`);
     } finally { delete stockFly[k]; softReload(); }
   }
   // si cierran o minimizan la app, guardar ya lo pendiente
   const stockFlushAll = () => Object.keys(stockPend).forEach(stockFlush);
   document.addEventListener("visibilitychange", () => { if (document.hidden) stockFlushAll(); });
   window.addEventListener("pagehide", stockFlushAll);
+
+  /* unidades para escribir cantidades de insumos: paquetes, kg / l, o la unidad base */
+  const uOpts = (ins) => {
+    const u = ins.unidad, pk = Number(ins.paquete) || 0, o = [];
+    if (u === "g") o.push(["kg", "kg", 1000], ["g", "g", 1]);
+    else if (u === "ml") o.push(["l", "litros", 1000], ["ml", "ml", 1]);
+    else o.push(["u", "unidades", 1]);
+    if (pk > 1) o.push(["paq", `paquetes de ${qty(pk, u)}`, pk]);
+    return o;
+  };
+  const uSeg = (ins, cur) => `<div class="seg useg">${uOpts(ins).map(([k, l]) => `<button type="button" data-a="u" data-v="${k}" aria-pressed="${cur === k}">${l}</button>`).join("")}</div>`;
+  const aBase = (ins, uk, v) => { const o = uOpts(ins).find((x) => x[0] === uk) || uOpts(ins)[0]; return Math.round(parseFloat(String(v).replace(",", ".")) * o[2]); };
+  const uIni = (ins) => (ins.unidad === "u" ? "u" : ins.unidad === "g" ? "kg" : "l");
+
   function stockMas(item) {
     if (!needMe()) return;
     const it = S.stock.find((x) => x.id === item);
-    const A = { acc: "mover", lugar: "cafe", desde: "produ", motivo: "produccion" };
+    const ins = insDe(it), f = (n) => sfmt(it, n), nm = nomDe(it), tot = it.cafe + it.produ;
+    const A = { acc: "sumar", motivo: ins ? "uso" : "venta", u: ins ? uIni(ins) : null };
     const draw = (sh) => {
-      const f = { mover: `<div class="fl"><span>Desde</span><div class="seg">${["produ", "cafe"].map((l) => `<button type="button" data-a="desde" data-v="${l}" aria-pressed="${A.desde === l}">${LUG[l]} (${it[l]})</button>`).join("")}</div></div><p class="hintp">Va a ${LUG[A.desde === "produ" ? "cafe" : "produ"]}.</p>`,
-        sumar: `<div class="fl"><span>Dónde</span><div class="seg">${["cafe", "produ"].map((l) => `<button type="button" data-a="lugar" data-v="${l}" aria-pressed="${A.lugar === l}">${LUG[l]}</button>`).join("")}</div></div>`,
-        sacar: `<div class="fl"><span>Dónde</span><div class="seg">${["cafe", "produ"].map((l) => `<button type="button" data-a="lugar" data-v="${l}" aria-pressed="${A.lugar === l}">${LUG[l]} (${it[l]})</button>`).join("")}</div></div><div class="fl"><span>Motivo</span><div class="chips">${[["venta", "Venta"], ["merma", "Merma / se rompió"], ["otro", "Otro"]].map(([v, l]) => `<button type="button" class="chip" data-a="motivo" data-v="${v}" aria-pressed="${A.motivo === v}">${l}</button>`).join("")}</div></div>`,
-        contar: `<div class="fl"><span>Dónde</span><div class="seg">${["cafe", "produ"].map((l) => `<button type="button" data-a="lugar" data-v="${l}" aria-pressed="${A.lugar === l}">${LUG[l]} (${it[l]})</button>`).join("")}</div></div><p class="hintp">Poné cuántos hay de verdad. Se corrige la diferencia.</p>`,
+      const f2 = {
+        sumar: ins ? `<p class="hintp">Para una compra. El precio se carga en Costos.</p>` : "",
+        sacar: `<div class="fl"><span>Motivo</span><div class="chips">${(ins ? [["uso", "Se usó"], ["merma", "Merma / se rompió / venció"], ["otro", "Otro"]] : [["venta", "Venta"], ["merma", "Merma / se rompió"], ["otro", "Otro"]]).map(([v, l]) => `<button type="button" class="chip" data-a="motivo" data-v="${v}" aria-pressed="${A.motivo === v}">${l}</button>`).join("")}</div></div>`,
+        contar: `<p class="hintp">Ahora figura <b>${f(tot)}</b>. Poné cuánto hay de verdad y se corrige la diferencia.</p>`,
       }[A.acc];
-      sh.innerHTML = `<div class="grab"></div><div class="sh"><h3>${esc(it.nombre)}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-        <form class="form" id="sf"><div class="seg">${[["mover", "Trasladar"], ["sumar", "Sumar"], ["sacar", "Sacar"], ["contar", "Contar"]].map(([k, l]) => `<button type="button" data-a="acc" data-v="${k}" aria-pressed="${A.acc === k}">${l}</button>`).join("")}</div>
-        ${f}<label class="fl"><span>${A.acc === "contar" ? "Hay" : "Cantidad"}</span><input id="sCant" type="number" inputmode="numeric" min="0" step="1" value="${A.cant ?? ""}" placeholder="0"></label>
+      const accs = ins ? [["sumar", "Compré"], ["sacar", "Sacar"], ["contar", "Contar"]] : [["sumar", "Sumar"], ["sacar", "Sacar"], ["contar", "Contar"]];
+      sh.innerHTML = `<div class="grab"></div><div class="sh"><h3>${esc(nm)}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
+        <form class="form" id="sf"><div class="seg">${accs.map(([k, l]) => `<button type="button" data-a="acc" data-v="${k}" aria-pressed="${A.acc === k}">${l}</button>`).join("")}</div>
+        ${f2}<label class="fl"><span>${A.acc === "contar" ? "Hay" : "Cantidad"}</span><input id="sCant" type="number" inputmode="decimal" min="0" step="${ins ? "any" : "1"}" value="${A.cant ?? ""}" placeholder="0"></label>
+        ${ins ? uSeg(ins, A.u) : ""}
         <p class="err" id="serr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
-        <div class="toolsrow"><button type="button" class="ghost" data-sedit="${it.id}">Nombre y alerta de poco stock</button></div></form>`;
+        <div class="toolsrow"><button type="button" class="ghost" data-sedit="${it.id}">${ins ? "Nombre, paquete y aviso de reponer" : "Nombre y alerta de poco stock"}</button></div></form>`;
     };
     openSheet("", draw);
     const sh = $("#sheet");
-    sh.onclick = (e) => { const b = e.target.closest("[data-a]"); if (!b) return; A.cant = sh.querySelector("#sCant").value; A[b.dataset.a] = b.dataset.v; if (b.dataset.a === "acc" && b.dataset.v === "sacar") A.motivo = "venta"; draw(sh); };
+    sh.onclick = (e) => { const b = e.target.closest("[data-a]"); if (!b) return; A.cant = sh.querySelector("#sCant").value; A[b.dataset.a] = b.dataset.v; if (b.dataset.a === "acc" && b.dataset.v === "sacar") A.motivo = ins ? "uso" : "venta"; draw(sh); };
     sh.onsubmit = async (e) => {
       e.preventDefault();
-      const n = parseInt(sh.querySelector("#sCant").value, 10), er = sh.querySelector("#serr");
+      const raw = sh.querySelector("#sCant").value, er = sh.querySelector("#serr");
+      const n = ins ? aBase(ins, A.u, raw) : parseInt(raw, 10);
       if (!(n >= 0) || (A.acc !== "contar" && n === 0)) { er.textContent = "Poné una cantidad"; er.hidden = false; return; }
       try {
-        if (A.acc === "mover") { if (n > it[A.desde]) throw new Error(`En ${LUG[A.desde]} hay ${it[A.desde]}`); fail(await sb.rpc("caja_stock_traslado", { p_item: it.id, p_desde: A.desde, p_hacia: A.desde === "produ" ? "cafe" : "produ", p_cant: n, p_registro: S.me })); }
-        if (A.acc === "sumar") fail(await sb.from("caja_stock_mov").insert({ item_id: it.id, lugar: A.lugar, delta: n, motivo: "produccion", registro: S.me }));
-        if (A.acc === "sacar") { if (n > it[A.lugar]) throw new Error(`En ${LUG[A.lugar]} hay ${it[A.lugar]}`); fail(await sb.from("caja_stock_mov").insert({ item_id: it.id, lugar: A.lugar, delta: -n, motivo: A.motivo, registro: S.me })); }
-        if (A.acc === "contar") fail(await sb.rpc("caja_stock_contar", { p_item: it.id, p_lugar: A.lugar, p_cant: n, p_registro: S.me }));
+        // un solo stock: todo se mueve en "cafe" (el que mira la web); lo que quedara en produ se suma al contar
+        if (A.acc === "sumar") fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: it.id, lugar: "cafe", delta: n, registro: S.me }, movDe(it, n))));
+        if (A.acc === "sacar") { if (n > tot) throw new Error(`Hay ${f(tot)}`); fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: it.id, lugar: "cafe", delta: -n, registro: S.me }, movDe(it, -n, A.motivo)))); }
+        if (A.acc === "contar") fail(await sb.rpc("caja_stock_contar", { p_item: it.id, p_lugar: "cafe", p_cant: Math.max(0, n - it.produ), p_registro: S.me }));
         closeSheet(); toast("Stock actualizado"); await loadAll(); render();
       } catch (err) { er.textContent = err.message; er.hidden = false; }
     };
   }
+
+  /* Ítem de stock atado a un insumo de Costos: lo crea, o reactiva el que estaba oculto */
+  async function stockDeInsumo(ins) {
+    const lid = "insumo:" + ins.id, prev = (S.stockRows || []).find((r) => r.legacy_id === lid);
+    if (prev) { if (!prev.activo) fail(await sb.from("caja_stock_items").update({ activo: true }).eq("id", prev.id)); return prev.id; }
+    const row = { nombre: ins.nombre, unidad: ins.unidad, legacy_id: lid, orden: 500 + (S.stockRows || []).length };
+    let r = await sb.from("caja_stock_items").insert(row).select("id").single();
+    if (r.error && /duplicate|unique/i.test(r.error.message)) r = await sb.from("caja_stock_items").insert(Object.assign(row, { nombre: `${ins.nombre} (${ins.tipo === "packaging" ? "descartable" : "insumo"})` })).select("id").single();
+    const d = fail(r); (S.stockRows = S.stockRows || []).push({ id: d.id, legacy_id: lid, activo: true });
+    return d.id;
+  }
+  async function stockTraer(which) {
+    if (!needMe()) return;
+    const pend = pendientesDe(S.stab), lista = which === "todos" ? pend : pend.filter((i) => i.id === which);
+    if (!lista.length) return;
+    let ok = 0;
+    try { for (const i of lista) { await stockDeInsumo(i); ok++; } toast(ok === 1 ? `${lista[0].nombre} ya está en el stock` : `${ok} insumos sumados al stock`); }
+    catch (err) { toast(`Se sumaron ${ok}. Error: ${err.message}`); }
+    await loadAll(); render();
+  }
+  const IDEAS = {
+    desc: ["Vaso caliente 8 oz", "Tapa vaso caliente 8 oz", "Vaso caliente 12 oz", "Tapa vaso caliente 12 oz", "Tapa vaso Darnel 16 oz", "Bolsa", "Sorbetes", "Servilletas", "Cucharitas", "Portavasos para llevar", "Papel para ticket"],
+    mat: [],
+  };
+  async function insumoStockSheet(id) {
+    const it = id ? S.stock.find((x) => x.id === id) : null, ins = it ? insDe(it) : null, cat = it ? catDe(it) : S.stab;
+    const tipo = cat === "desc" ? "packaging" : "materia";
+    const F = { nombre: ins ? ins.nombre : "", unidad: ins ? ins.unidad : cat === "desc" ? "u" : "g", paquete: ins && ins.paquete ? String(ins.paquete) : "", minimo: "", mu: null };
+    const conPrecio = ins && (S.insPre || {})[ins.id] != null;
+    const usadas = new Set([...(S.ins || []).filter((i) => i.activo).map((i) => i.nombre.toLowerCase().trim())]);
+    const draw = (sh) => {
+      const tmp = { unidad: F.unidad, paquete: parseFloat(String(F.paquete).replace(",", ".")) || null };
+      if (!F.mu) F.mu = uIni(tmp);
+      if (it && F.minimo === "" && it.minimo > 0) { const o = uOpts(tmp).find((x) => x[0] === F.mu) || uOpts(tmp)[0]; F.minimo = String(+(it.minimo / o[2]).toFixed(2)); }
+      const ideas = (IDEAS[cat] || []).filter((n) => !usadas.has(n.toLowerCase()));
+      const ocultos = it ? [] : (S.stockRows || []).filter((r) => !r.activo).map((r) => (S.insMap || {})[(INS_RE.exec(r.legacy_id || "") || [])[1]]).filter((i) => i && i.activo && (i.tipo === "packaging") === (cat === "desc"));
+      sh.innerHTML = `<div class="grab"></div><div class="sh"><h3>${it ? "Editar" : cat === "desc" ? "Nuevo descartable" : "Nueva materia prima"}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
+        <form class="form" id="isf"><label class="fl"><span>Nombre</span><input id="isN" value="${esc(F.nombre)}" maxlength="60" required placeholder="${cat === "desc" ? "Ej: Vaso caliente 8 oz" : "Ej: Leche de almendras"}"></label>
+        ${!it && ideas.length ? `<div class="fl"><span>Ideas</span><div class="chips">${ideas.map((n) => `<button type="button" class="chip" data-idea="${esc(n)}">${esc(n)}</button>`).join("")}</div></div>` : ""}
+        ${ocultos.length ? `<div class="fl"><span>Ocultos (tocá para volver a mostrar)</span><div class="chips">${ocultos.map((i) => `<button type="button" class="chip" data-reac="${i.id}">${esc(i.nombre)}</button>`).join("")}</div></div>` : ""}
+        <div class="fl"><span>Se cuenta en</span><div class="seg">${[["g", "gramos"], ["ml", "ml"], ["u", "unidades"]].map(([u, l]) => `<button type="button" data-iu="${u}" aria-pressed="${F.unidad === u}" ${conPrecio && u !== ins.unidad ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
+        <label class="fl"><span>Viene en paquete de (${F.unidad === "u" ? "unidades" : F.unidad})</span><input id="isP" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.paquete)}" placeholder="${F.unidad === "u" ? "Ej: 50" : "Ej: 1000"}"></label>
+        <label class="fl"><span>Avisar para reponer cuando queden</span><input id="isM" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.minimo)}" placeholder="0 = sin aviso"></label>
+        ${uSeg(tmp, F.mu).replace(/data-a="u"/g, 'data-imu="1"')}
+        <p class="hintp">${it ? "El nombre y el paquete son los mismos que en Costos: si los cambiás acá, cambian allá." : "Se crea también en Costos → Insumos, para cargarle el precio."}</p>
+        <p class="err" id="iserr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
+        ${it ? `<button type="button" class="btn danger" data-sarch="${it.id}">Ocultar del stock</button>` : ""}</form>`;
+    };
+    openSheet("", draw);
+    const sh = $("#sheet");
+    // el paquete habilita "paquetes de …" en el aviso: se redibuja solo esa fila para no perder el foco
+    sh.oninput = (e) => { if (e.target.id !== "isP") return; F.paquete = e.target.value; const tmp = { unidad: F.unidad, paquete: parseFloat(String(F.paquete).replace(",", ".")) || null }; if (!uOpts(tmp).some((x) => x[0] === F.mu)) F.mu = uIni(tmp); const g = sh.querySelector(".useg"); if (g) g.outerHTML = uSeg(tmp, F.mu).replace(/data-a="u"/g, 'data-imu="1"'); };
+    const keep = () => { F.nombre = sh.querySelector("#isN").value; F.paquete = sh.querySelector("#isP").value; F.minimo = sh.querySelector("#isM").value; };
+    sh.onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.reac) { (async () => { try { await stockDeInsumo(S.insMap[b.dataset.reac]); closeSheet(); toast("De vuelta en el stock"); await loadAll(); render(); } catch (err) { toast(err.message); } })(); return; }
+      if (b.dataset.idea) { keep(); F.nombre = b.dataset.idea; F.unidad = "u"; draw(sh); return; }
+      if (b.dataset.iu) { keep(); F.unidad = b.dataset.iu; F.mu = null; F.minimo = ""; draw(sh); return; }
+      if (b.dataset.imu) { keep(); F.mu = b.dataset.v; draw(sh); } // el número queda igual: cambia en qué se mide
+    };
+    sh.onsubmit = async (e) => {
+      e.preventDefault(); if (!needMe()) return; keep();
+      const er = sh.querySelector("#iserr"); er.hidden = true;
+      const pk = parseFloat(String(F.paquete).replace(",", ".")) || null;
+      const tmp = { unidad: F.unidad, paquete: pk }, mi = F.minimo === "" ? 0 : Math.max(0, aBase(tmp, F.mu, F.minimo) || 0);
+      try {
+        const iid = fail(await sb.rpc("costo_insumo_guardar", { p_id: ins ? ins.id : null, p_nombre: F.nombre, p_tipo: ins ? ins.tipo : tipo, p_unidad: F.unidad, p_paquete: pk, p_activo: true, p_por: S.me }));
+        if (costos) costos.invalidar();
+        const nom = F.nombre.trim().replace(/\s+/g, " ").slice(0, 60);
+        if (it) { const r = await sb.from("caja_stock_items").update({ unidad: F.unidad, minimo: mi, nombre: nom }).eq("id", it.id); if (r.error && /duplicate|unique/i.test(r.error.message)) fail(await sb.from("caja_stock_items").update({ unidad: F.unidad, minimo: mi }).eq("id", it.id)); else fail(r); }
+        else { const sid = await stockDeInsumo({ id: iid, nombre: nom, unidad: F.unidad, tipo }); if (mi) fail(await sb.from("caja_stock_items").update({ minimo: mi }).eq("id", sid)); }
+        closeSheet(); toast("Guardado"); await loadAll(); render();
+      } catch (err) { er.textContent = err.message; er.hidden = false; }
+    };
+  }
   async function stockItemSheet(id) {
+    if (id ? insDe(S.stock.find((x) => x.id === id) || {}) : S.stab !== "mochi") return insumoStockSheet(id);
     const it = id ? S.stock.find((x) => x.id === id) : { nombre: "", unidad: "unidades", minimo: 0 };
     // vínculo con la web: el stock de este ítem es el que ve la web para ese mochi (también los del Especial)
     let prods = [], links = [];
@@ -921,13 +1113,17 @@
     });
   }
   async function stockHist() {
-    const r = fail(await sb.from("caja_stock_mov").select("*").order("created_at", { ascending: false }).limit(60));
-    const nm = (id) => (S.stock.find((x) => x.id === id) || {}).nombre || "";
+    const cat = S.stab, ids = new Set(S.stock.filter((i) => catDe(i) === cat).map((i) => i.id));
+    let q = sb.from("caja_stock_mov").select("*").order("created_at", { ascending: false }).limit(60);
+    if (ids.size && ids.size < 150) q = q.in("item_id", [...ids]);
+    const r = fail(await q).filter((m) => m.motivo !== "traslado").filter((m) => ids.has(m.item_id) || !S.stock.some((i) => i.id === m.item_id) && cat === "mochi");
+    const itm = (id) => S.stock.find((x) => x.id === id) || { id, nombre: "", cafe: 0, produ: 0 };
     const MOT = { produccion: "Producción", venta: "Venta", merma: "Merma", traslado: "Traslado", conteo: "Conteo", otro: "Otro" };
-    openSheet(`<div class="sh"><h3>Últimos cambios de stock</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <div class="items">${r.map((m) => `<div class="it ${m.estado === "anulado" ? "done" : ""}"><span class="t"><b>${esc(nm(m.item_id))} · ${LUG[m.lugar]}</b><span>${MOT[m.motivo]} · ${esc(m.registro)} · ${cuando(m.created_at)}</span></span>
-        <span class="a ${m.delta > 0 ? "pos" : "neg"}" style="font-weight:700">${m.delta > 0 ? "+" : "−"}${Math.abs(m.delta)}</span>
-        ${m.estado === "activo" && !m.lote ? `<button class="linkbtn warn" data-sanul="${m.id}">Anular</button>` : ""}</div>`).join("")}</div>`);
+    const mot = (m, it) => (insDe(it) && m.motivo === "produccion" ? "Compra" : m.nota && m.motivo === "otro" ? m.nota : MOT[m.motivo]);
+    openSheet(`<div class="sh"><h3>Últimos cambios · ${STABS.find((t) => t[0] === cat)[1]}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
+      <div class="items">${r.map((m) => { const it = itm(m.item_id); return `<div class="it ${m.estado === "anulado" ? "done" : ""}"><span class="t"><b>${esc(nomDe(it))}</b><span>${esc(mot(m, it))} · ${esc(m.registro)} · ${cuando(m.created_at)}</span></span>
+        <span class="a ${m.delta > 0 ? "pos" : "neg"}" style="font-weight:700">${m.delta > 0 ? "+" : "−"}${insDe(it) ? qty(Math.abs(m.delta), uDe(it)) : Math.abs(m.delta)}</span>
+        ${m.estado === "activo" && !m.lote ? `<button class="linkbtn warn" data-sanul="${m.id}">Anular</button>` : ""}</div>`; }).join("") || `<p class="muted">Todavía no hay cambios.</p>`}</div>`);
   }
 
   /* ---------- TAREAS ---------- */
@@ -1113,12 +1309,15 @@
     if (d.rper) { const k = perMov(perDe(S.r.ref, S.r.modo), S.r.modo, +d.rper); S.r.ref = S.r.modo === "mes" ? k + "-01" : k; return render(); }
     if (d.rir) { S.r.ref = S.r.modo === "mes" ? d.rir + "-01" : d.rir; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     if (d.rhoy !== undefined) { S.r.ref = hoy(); return render(); }
+    if (d.rantes !== undefined) { S.r.antes = !S.r.antes; if (!S.r.antes && S.r.ref < CORTE_RET) S.r.ref = hoy(); return render(); }
     if (d.rnew !== undefined) return movForm({ tipo: "retiro", socio_id: S.r.socio === "todos" ? null : S.r.socio });
     if (d.rcsv !== undefined) return csvRetiros();
     if (d.icsv !== undefined) return csvInversion();
     if (d.anul !== undefined) { S.f.anul = !S.f.anul; return render(); }
     if (d.csv !== undefined) return csvMes();
     /* stock */
+    if (d.stab) return stockTab(d.stab);
+    if (d.straer) return stockTraer(d.straer);
     if (d.sq) { const [i, l, n] = d.sq.split("|"); return stockQuick(i, l, +n); }
     if (d.smas) return stockMas(d.smas);
     if (d.snew !== undefined) return stockItemSheet(null);

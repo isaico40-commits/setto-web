@@ -78,12 +78,18 @@ Pedidos que no vienen de la web (WhatsApp directo, PedidosYa, Rappi, Uber Eats):
 
 ### Local (mostrador y barra)
 `local.html` (o `/local`, botón **Local** arriba en el panel y la caja). Usa el mismo usuario del equipo. Requiere la migración `058_local_comandas.sql`.
+
+**Setto Club en el mostrador** (migración `065_local_club.sql`): en la comanda hay un campo opcional de celular. Muestra la tarjeta del cliente y, cuando la comanda queda cobrada, suma el sello sola (mismas reglas que la web: Club activo y compra mínima). Si se anula la comanda, o su entrada en la Caja, el sello se descuenta. Si completa la tarjeta, aparece **Canjear premio**. Desde **Hoy** se puede anotar el celular en una comanda que ya salió.
+
+**Reseña desde el ticket** (migración `066_resena_local.sql`, después de la 065): el ticket del cliente imprime un QR a `/listo?local=<código>`. Ahí se deja la reseña de esa compra (cobrada, hasta 14 días) con el celular. Si es la primera compra de ese celular (sin pedidos web ni comandas cobradas antes), suma 1 sello de regalo, con las mismas reglas que la web. Si la comanda no tenía celular, queda anotado y también suma el sello de la compra.
 - **Tickear:** tocás productos (los mochis se suman directo; las bebidas abren leche, "sacar", nota y el tamaño se elige con el mismo botón que agrega). Abajo: nombre, nota, descuento, **Cobrar** o **Mandar a barra sin cobrar**.
 - **Local** (categoría): lo que no está en la web (facturas, medialunas, agua…). **＋ Otro producto** carga nombre y precio a mano; tildando "Guardarlo" queda como botón para la próxima. **Editar precios u ocultar** para mantener la lista. Requiere `062_local_productos_propios.sql`. No descuentan stock de mochis; en la Caja figuran por nombre.
 - **Barra:** las comandas aparecen al instante, con minutos de espera. **Lista ✓** → **Entregada**. Ideal en una tablet con **Pantalla completa**.
 - **Hoy:** lo cobrado por efectivo / Mercado Pago, lo que falta cobrar, reimprimir, cambiar forma de pago y anular.
 - La base recalcula los precios. Cobrar crea la entrada "Venta en el local" en la Caja y descuenta los mochis del stock. Anular la comanda anula esa entrada.
 - **Impresión** (🖨 arriba): ancho 58/80 mm e impresión automática al mandar. Usa la impresora del dispositivo; para que salga sin el cuadro de imprimir, Chrome con `--kiosk-printing`.
+
+**Factura electrónica ARCA** (migración `078_arca_factura.sql` + Edge Function `arca-factura`): Factura C de monotributo a consumidor final por web service (WSAA + WSFEv1), sin proveedor externo. En 🖨 → *Factura electrónica ARCA* está el interruptor **Facturación activada** (para todos los dispositivos): apagado, se cobra como siempre y no se emite nada; prendido, el cobro pregunta **Facturar / Sin factura** (por defecto configurable) y la factura sale sola al cobrar. Si ARCA no responde queda pendiente y se emite con **Emitir pendientes** (Hoy) o desde la comanda. Anular una venta facturada emite la **nota de crédito C**. El ticket del cliente lleva número, CAE y QR de ARCA. Ahí también: ambiente (prueba/producción), punto de venta y datos del emisor. Certificado y clave: secretos `ARCA_CERT`/`ARCA_KEY` de la función o Supabase Vault (`079_arca_vault.sql`: `arca_key`, `arca_cert_homo`, `arca_cert_prod`). La clave privada nunca va al repo.
 
 ### Envío a domicilio
 En el checkout el cliente elige **Retiro** o **Envío a domicilio**. Si elige envío, tiene que poner la dirección exacta (y opcionalmente piso/depto/referencia). En el panel el pedido aparece con la etiqueta **Envío a domicilio**, la dirección y un link a Google Maps.
