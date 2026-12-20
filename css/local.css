@@ -328,3 +328,9 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .mbe-b{display:flex;gap:8px;align-items:center}
 
 .mqr{width:200px;max-width:70%;justify-self:center;background:#fff;padding:6px;border-radius:12px;border:1px solid rgba(0,0,0,.08)}.mqr svg{display:block;width:100%;height:auto}
+.lviews .n.ren{background:var(--turquesa);color:#fff;margin-left:4px}
+.mren{border:2px solid var(--coral);border-radius:16px;padding:14px 16px;margin:14px 0;background:rgba(248,162,154,.12)}
+.mren .h2{margin:0 0 4px;display:flex;align-items:center;gap:8px}.mren .h2 .n{background:var(--coral);border-radius:999px;font-size:.8rem;padding:1px 9px}
+.mren-l{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.mren-l li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 0;border-top:1px solid rgba(0,0,0,.08)}
+.mren-nom{font-weight:700}.mren-por{color:var(--ink);opacity:.8;flex:1 1 160px}.mren-acc{display:flex;gap:6px}
