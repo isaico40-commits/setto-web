@@ -209,7 +209,7 @@
     app.innerHTML = `<header class="cbar lbar"><div class="wrap">
         <a class="logo" href="index.html" title="Ver el sitio"><img src="img/logo.svg" alt="Setto"></a>
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
-        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span></button>`).join("")}</nav>
+        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span>${k === "membresias" ? `<span class="n ren" data-n="mren" hidden></span>` : ""}</button>`).join("")}</nav>
         <span class="sp"></span>
         <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club">＋ Club</button>
         <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
@@ -863,6 +863,42 @@
   const fechaCorta = (d) => { if (!d) return ""; const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number); return ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay()] + ` ${dd}/${m}`; };
   const linkMembresia = (m) => location.origin + "/membresia.html?m=" + encodeURIComponent(m.token);
   const planesM = () => ((M.cfg || {}).planes || []);
+  /* Por renovar: la última membresía de cada celular, sin otra ya cargada para después, con 2 combos o menos,
+     que vence en 2 días o menos, o que terminó hace una semana o menos. */
+  const diasA = (d) => { const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number), [a, b, c] = hoy().split("-").map(Number); return Math.round((Date.UTC(y, m - 1, dd) - Date.UTC(a, b - 1, c)) / 864e5); };
+  function porRenovar() {
+    const ult = new Map();
+    for (const m of M.miembros) { const u = ult.get(m.phone); if (!u || String(m.hasta) > String(u.hasta)) ult.set(m.phone, m); }
+    const out = [];
+    for (const m of ult.values()) {
+      if (m.por_empezar) continue; // ya renovó: la próxima está cargada
+      const d = diasA(m.hasta);
+      let por = "";
+      if (m.vencida) { if (d >= -7) por = d === -1 ? "Venció ayer" : `Venció el ${fechaCorta(m.hasta)}`; }
+      else if (m.saldo <= 0) por = "Se le terminaron los combos";
+      else if (d <= 2) por = d === 0 ? `Vence hoy · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}` : d === 1 ? `Vence mañana · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}` : `Vence el ${fechaCorta(m.hasta)} · le quedan ${m.saldo}`;
+      else if (m.saldo <= 2) por = `Le ${m.saldo === 1 ? "queda 1 combo" : "quedan 2 combos"}`;
+      if (por) out.push({ m, por, urg: m.vencida || m.saldo <= 0 ? 0 : 1 });
+    }
+    return out.sort((a, b) => a.urg - b.urg || String(a.m.hasta).localeCompare(String(b.m.hasta)));
+  }
+  function renBadge() {
+    const n = $('[data-n="mren"]'); if (!n) return;
+    const k = porRenovar().length; n.textContent = "↻ " + k; n.hidden = !k; n.title = `${k} membresía${k === 1 ? "" : "s"} para renovar`;
+  }
+  function renovarHtml() {
+    const r = porRenovar(); if (!r.length) return "";
+    return `<section class="mren"><h2 class="h2">Para renovar <span class="n">${r.length}</span></h2>
+      <p class="hintp">Ofreceles renovar cuando pasen o mandales un WhatsApp. Si renuevan antes de que venza, la nueva arranca al terminar la actual.</p>
+      <ul class="mren-l">${r.map(({ m, por }) => {
+        const nom = String(m.nombre || "").split(" ")[0] || "";
+        const txt = m.vencida || m.saldo <= 0
+          ? `Hola ${nom}! Se terminó tu membresía ${m.plan_nombre} de Setto. ¿Querés renovarla? Podés pasar por el local o contestarnos por acá.`
+          : `Hola ${nom}! Tu membresía ${m.plan_nombre} de Setto está por terminar (${por.toLowerCase()}). ¿Querés renovarla? La nueva arranca cuando termine esta.`;
+        return `<li><button class="linkbtn mren-nom" data-mdet="${m.id}">${esc(m.nombre || "Sin nombre")}</button><span class="mren-por">${esc(por)}</span>
+          <span class="mren-acc"><a class="btn sm" href="https://wa.me/${esc(m.phone)}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a><button class="btn sm solid" data-mrenov="${m.id}">Renovar</button></span></li>`;
+      }).join("")}</ul></section>`;
+  }
   const envCfg = () => ((M.cfg || {}).envios || {});
   function horasOpts(sel) {
     const e = envCfg(), [h1, m1] = String(e.desde || "09:00").split(":").map(Number), [h2, m2] = String(e.hasta || "18:00").split(":").map(Number), out = [];
@@ -875,6 +911,9 @@
     else { M.falta080 = false; M.error = ""; M.cfg = r.data.cfg || {}; M.miembros = r.data.miembros || []; M.ocupados = r.data.ocupados || 0; }
     await loadEnvios();
     M.cargado = true;
+    renBadge();
+    const k = porRenovar().length, dia = hoy();
+    if (k && ls.get("setto-mren-dia", "") !== dia) { ls.set("setto-mren-dia", dia); setTimeout(() => toast(`↻ ${k} membresía${k === 1 ? "" : "s"} para renovar · mirá la pestaña Membresías`, 8000), 1500); }
   }
   const diaMas = (n) => { const [y, m, d] = hoy().split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n, 12)).toISOString().slice(0, 10); };
   async function loadEnvios() {
@@ -946,6 +985,7 @@
       ${M.error ? `<p class="err">${esc(M.error)}</p>` : ""}
       ${M.cfg && M.cfg.activo === false ? `<p class="muted">Las membresías están apagadas en “Planes y cupo”: no se pueden dar de alta nuevas.</p>` : ""}
       ${enviosHtml()}
+      ${renovarHtml()}
       <input class="inp mbs-q" id="mQ" type="search" placeholder="Buscar por nombre o celular" value="${esc(M.q)}" autocomplete="off">
       <div class="mbs-grid">${lista.map(mCard).join("") || `<p class="muted">${M.miembros.length ? "No encontré a nadie con eso." : "Todavía no hay miembros. Tocá “＋ Nueva membresía”."}</p>`}</div>
       <p class="kpinote">El alta entra a la Caja como “Venta en el local”. Cada combo usado queda anotado con quién lo descontó. Un uso cargado por error se deshace desde el detalle del miembro (solo el mismo día).</p>
@@ -957,7 +997,9 @@
     b.disabled = true;
     try {
       const m = fail(await sb.rpc("membresia_usar", { p_id: id, p_cantidad: n, p_quien: S.me }));
-      mPone(m); toast(`${m.nombre || "Miembro"}: ${n} combo${n === 1 ? "" : "s"} · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}`);
+      mPone(m); renBadge();
+      const ofrecer = m.saldo <= 2 && !M.miembros.some((x) => x.phone === m.phone && x.por_empezar);
+      toast(`${m.nombre || "Miembro"}: ${n} combo${n === 1 ? "" : "s"} · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}${ofrecer ? " · ofrecele renovar" : ""}`, ofrecer ? 6000 : 2600);
     } catch (e) { toast(e.message); }
     if (S.view === "membresias") vMembresias();
     if (!$("#sheet").hidden && $("#sheet").dataset.mid === id) mDetalleSheet(id);
@@ -984,9 +1026,10 @@
       ${!m.usados ? `<div class="og"><span class="eyebrow">¿Se cargó por error?</span><input class="inp" id="mAnMot" maxlength="140" placeholder="Por qué se anula"><button class="linkbtn" data-manul="${m.id}">Anular membresía y su cobro</button></div>` : ""}`);
     $("#sheet").dataset.mid = id;
   }
-  function mAltaSheet() {
+  function mAltaSheet(de) {
     if (!needMe()) return;
     const pl = planesM(); if (!pl.length) return toast("No hay planes cargados");
+    if (de) { MA = { tel: de.phone, nombre: de.nombre || "", dir: de.direccion || "", hor: de.horario || "", plan: pl.some((x) => x.id === de.plan) ? de.plan : pl[0].id, pago: ls.get("setto-local-pago", "efectivo"), card: null, seq: 0, sending: false }; drawMAlta(); mAltaBuscar(); return; }
     MA = { tel: "", nombre: "", dir: "", hor: "", plan: pl[0].id, pago: ls.get("setto-local-pago", "efectivo"), card: null, seq: 0, sending: false };
     drawMAlta(); const i = $("#maTel"); if (i) i.focus();
   }
@@ -1189,6 +1232,7 @@
     }
     /* membresías */
     if (d.mnew !== undefined) return mAltaSheet();
+    if (d.mrenov) { const m = M.miembros.find((x) => x.id === d.mrenov); if (m) mAltaSheet(m); return; }
     if (d.mplan && MA) { MA.plan = d.mplan; return drawMAlta(); }
     if (d.mpago && MA) { MA.pago = d.mpago; return drawMAlta(); }
     if (d.maltaok !== undefined) return mAltaGuardar();
