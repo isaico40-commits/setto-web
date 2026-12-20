@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#FAF4E8">
+<title>Mi membresía · Setto</title>
+<link rel="icon" href="/favicon.ico?v=tt" sizes="48x48">
+<link rel="icon" href="/img/favicon.svg?v=tt" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png?v=tt">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="css/site.css">
+<style>
+  body{min-height:100vh}
+  .mm{max-width:520px;margin-inline:auto;padding:22px 18px 48px;display:grid;gap:16px}
+  .mm-top{display:flex;align-items:center;justify-content:space-between}
+  .mm-top img{height:34px;width:auto}
+  .mm-card{background:var(--card);border:var(--line);border-radius:var(--r);box-shadow:var(--sombra);padding:20px;display:grid;gap:12px}
+  .mm h1{font-size:2rem}
+  .mm-saldo{display:flex;align-items:baseline;gap:10px}
+  .mm-saldo b{font-family:var(--display);font-weight:400;font-size:4.2rem;line-height:.9;color:var(--turquesa)}
+  .mm-saldo span{font-size:1rem;color:var(--ink-2)}
+  .mm-dots{display:flex;flex-wrap:wrap;gap:6px}
+  .mm-dots i{width:18px;height:18px;border-radius:50%;border:2px solid var(--turquesa)}
+  .mm-dots i.on{background:var(--turquesa)}
+  .mm-est{justify-self:start;border-radius:var(--pill);padding:4px 12px;font-size:.8rem;font-weight:700;background:var(--menta)}
+  .mm-est.off{background:var(--coral)}
+  .mm-box{background:var(--bg-2);border-radius:18px;padding:14px 16px;display:grid;gap:6px;font-size:.94rem}
+  .mm-box b{font-weight:700}
+  .mm ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  .mm li{display:flex;justify-content:space-between;gap:10px;font-size:.92rem;border-bottom:1px dashed color-mix(in srgb,var(--turquesa) 35%,transparent);padding-bottom:6px}
+  .mm .hint{font-size:.82rem;color:var(--ink-2)}
+  .mm a.btnl{color:var(--turquesa);font-weight:700}
+</style>
+</head>
+<body>
+<main class="mm" id="mm"><p class="muted">Cargando tu membresía…</p></main>
+<script src="js/vendor/supabase-2.45.4.js"></script>
+<script src="js/config.js"></script>
+<script src="js/membresia.js"></script>
+</body>
+</html>
