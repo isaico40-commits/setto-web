@@ -197,8 +197,10 @@
     drawShell(); render();
     if (!S.socios.some((s) => s.nombre === S.me)) whoSheet(true);
     sb.channel("local-live").on("postgres_changes", { event: "*", schema: "public", table: "comandas" }, softReload).subscribe();
+    sb.channel("local-membresias").on("postgres_changes", { event: "*", schema: "public", table: "membresia_pedidos" }, envReload).subscribe();
+    loadMembresias().catch(() => {});
     document.addEventListener("visibilitychange", () => { if (!document.hidden) softReload(); });
-    setInterval(() => { if (S.view !== "tickear" && !document.hidden) softReload(); }, 20000); // respaldo si se corta el tiempo real
+    setInterval(() => { if (S.view !== "tickear" && !document.hidden) softReload(); if (!document.hidden && M.cargado) envReload(); }, 20000); // respaldo si se corta el tiempo real
     setInterval(() => { if (S.view === "pedidos" && !document.hidden && $("#sheet").hidden) render(); }, 30000); // los minutos de espera
   }
 
@@ -855,17 +857,54 @@
 
   /* ---------- MEMBRESÍAS (migración 080): alta cobrada, saldo y uso en el mostrador ----------
      Sin QR ni tarjeta: se busca al miembro por nombre o celular y se toca "Usar 1". La base valida saldo, fechas y cupo. */
-  const M = { cfg: null, miembros: [], ocupados: 0, q: "", cargado: false, falta080: false, error: "" };
+  const M = { cfg: null, miembros: [], ocupados: 0, q: "", cargado: false, falta080: false, error: "", env: null, envDia: 0, falta081: false };
   let MA = null; // hoja de alta
   const es080 = (m) => /membresia/i.test(m || "") && /does not exist|no existe|schema cache|Could not find/i.test(m || "");
   const fechaCorta = (d) => { if (!d) return ""; const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number); return ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay()] + ` ${dd}/${m}`; };
   const linkMembresia = (m) => location.origin + "/membresia.html?m=" + encodeURIComponent(m.token);
   const planesM = () => ((M.cfg || {}).planes || []);
+  const envCfg = () => ((M.cfg || {}).envios || {});
+  function horasOpts(sel) {
+    const e = envCfg(), [h1, m1] = String(e.desde || "09:00").split(":").map(Number), [h2, m2] = String(e.hasta || "18:00").split(":").map(Number), out = [];
+    for (let t = h1 * 60 + m1; t + 15 <= h2 * 60 + m2; t += 15) out.push(`${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+    return `<option value="">Sin horario fijo</option>` + out.map((h) => `<option ${h === sel ? "selected" : ""}>${h}</option>`).join("");
+  }
   async function loadMembresias() {
     const r = await sb.rpc("membresia_lista");
     if (r.error) { if (es080(r.error.message)) M.falta080 = true; else M.error = clean(r.error.message); }
     else { M.falta080 = false; M.error = ""; M.cfg = r.data.cfg || {}; M.miembros = r.data.miembros || []; M.ocupados = r.data.ocupados || 0; }
+    await loadEnvios();
     M.cargado = true;
+  }
+  const diaMas = (n) => { const [y, m, d] = hoy().split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n, 12)).toISOString().slice(0, 10); };
+  async function loadEnvios() {
+    if (M.falta080) return;
+    const r = await sb.rpc("membresia_envios", { p_dia: diaMas(M.envDia) });
+    if (r.error) { if (/membresia_envios/.test(r.error.message || "")) M.falta081 = true; M.env = null; return; }
+    M.falta081 = false;
+    const antes = new Set(((M.env || {}).pedidos || []).map((p) => p.id)), primera = !M.env;
+    M.env = r.data;
+    if (!primera && M.envDia === 0 && S.view === "membresias" && M.env.pedidos.some((p) => p.estado === "pendiente" && !antes.has(p.id))) { ding(); toast("Llegó un pedido de membresía"); }
+    const n = $('[data-n="membresias"]'), pend = M.envDia === 0 ? M.env.pedidos.filter((p) => p.estado === "pendiente").reduce((a, p) => a + p.cantidad, 0) : 0;
+    if (n && M.envDia === 0) { n.textContent = pend; n.hidden = !pend; n.title = `${pend} combo${pend === 1 ? "" : "s"} para enviar hoy`; }
+  }
+  let envT;
+  function envReload() { clearTimeout(envT); envT = setTimeout(async () => { await loadMembresias(); if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }, 300); }
+  function enviosHtml() {
+    if (M.falta081) return `<p class="muted">Para los pedidos con envío falta correr <b>supabase/migrations/081_membresia_envios.sql</b> en el SQL Editor de Supabase.</p>`;
+    if (!M.env) return "";
+    const ps = M.env.pedidos || [], vivos = ps.filter((p) => p.estado !== "cancelado");
+    const horas = [...new Set(vivos.map((p) => p.hora))].sort();
+    const pend = vivos.filter((p) => p.estado === "pendiente").reduce((a, p) => a + p.cantidad, 0);
+    const ahora = new Date().toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+    return `<section class="mbe"><div class="mbe-top"><h2>Envíos</h2><div class="chips">${[0, 1].map((n) => `<button data-menvdia="${n}" aria-pressed="${M.envDia === n}">${n ? "Mañana" : "Hoy"}</button>`).join("")}</div>
+        <span class="muted">${pend ? `${pend} combo${pend === 1 ? "" : "s"} por llevar` : vivos.length ? "Todo entregado ✓" : "Sin pedidos"}</span></div>
+      ${horas.length ? horas.map((h) => { const fr = vivos.filter((p) => p.hora === h), tarde = M.envDia === 0 && h <= ahora && fr.some((p) => p.estado === "pendiente");
+        return `<div class="mbe-fr${tarde ? " tarde" : ""}"><b class="mbe-h num">${esc(h)}</b><div class="mbe-list">${fr.map((p) => `<article class="mbe-p${p.estado === "entregado" ? " ok" : ""}">
+          <div class="mbe-d"><b>${p.cantidad} × ${esc(p.bebida)}</b> <span>+ medialuna</span><br><span class="mbe-n">${esc(p.nombre || "")} · ${esc(p.direccion)}</span>${p.nota ? `<em>“${esc(p.nota)}”</em>` : ""}</div>
+          <div class="mbe-b"><button class="btn sm ${p.estado === "entregado" ? "" : "solid"}" data-mentregar="${p.id}">${p.estado === "entregado" ? "Entregado ✓" : "Entregar"}</button>${p.estado === "pendiente" ? `<button class="linkbtn" data-mpcancel="${p.id}">Cancelar</button>` : ""}</div></article>`).join("")}</div></div>`; }).join("")
+        : `<p class="muted">${M.envDia ? "Todavía no hay pedidos para mañana." : "Todavía no hay pedidos con envío para hoy."}</p>`}
+    </section>`;
   }
   const mPone = (m) => { M.miembros = M.miembros.some((x) => x.id === m.id) ? M.miembros.map((x) => (x.id === m.id ? m : x)) : [...M.miembros, m]; };
   function mEstado(m) {
@@ -895,10 +934,11 @@
     v.innerHTML = `<div class="wrap hoy mbs">
       <div class="mbs-top"><h1 class="h1">Membresías</h1><span class="sp"></span><button class="btn sm" data-mcfg>Planes y cupo</button><button class="btn solid" data-mnew ${M.cfg && M.cfg.activo === false ? "disabled" : ""}>＋ Nueva membresía</button></div>
       <div class="kp"><div><span>Miembros</span><b class="num">${M.ocupados}${cupo ? `<small> / ${cupo}</small>` : ""}</b><small>${cupo ? (M.ocupados >= cupo ? "cupo completo" : `${cupo - M.ocupados} lugares libres`) : "sin cupo"}</small></div>
-        <div><span>Combos usados hoy</span><b class="num">${hoyUsos}</b></div>
+        <div><span>Usados hoy en el local</span><b class="num">${hoyUsos}</b></div>
         ${planesM().map((p) => `<div><span>${esc(p.nombre)}</span><b class="num">${money(p.precio)}</b><small>${p.combos} combos · ${p.dias} días</small></div>`).join("")}</div>
       ${M.error ? `<p class="err">${esc(M.error)}</p>` : ""}
       ${M.cfg && M.cfg.activo === false ? `<p class="muted">Las membresías están apagadas en “Planes y cupo”: no se pueden dar de alta nuevas.</p>` : ""}
+      ${enviosHtml()}
       <input class="inp mbs-q" id="mQ" type="search" placeholder="Buscar por nombre o celular" value="${esc(M.q)}" autocomplete="off">
       <div class="mbs-grid">${lista.map(mCard).join("") || `<p class="muted">${M.miembros.length ? "No encontré a nadie con eso." : "Todavía no hay miembros. Tocá “＋ Nueva membresía”."}</p>`}</div>
       <p class="kpinote">El alta entra a la Caja como “Venta en el local”. Cada combo usado queda anotado con quién lo descontó. Un uso cargado por error se deshace desde el detalle del miembro (solo el mismo día).</p>
@@ -925,6 +965,8 @@
       <div class="og"><span class="eyebrow">Link de su membresía</span>
         <div class="chips"><button data-mcopy="${esc(link)}">Copiar link</button><a class="btn" href="https://wa.me/${esc(m.phone)}?text=${encodeURIComponent(waTxt)}" target="_blank" rel="noopener">Mandárselo por WhatsApp</a></div>
         <p class="hintp">Con ese link ve su saldo, el vencimiento y cada combo que usó.</p></div>
+      ${M.falta081 ? "" : `<div class="og"><span class="eyebrow">Envíos</span><div class="og lpf"><label class="f">Dirección<input class="inp" id="mdDir" maxlength="120" value="${esc(m.direccion || "")}" placeholder="Calle, número y local"></label>
+        <label class="f">Horario habitual<select class="inp" id="mdHor">${horasOpts(m.horario || "")}</select></label></div><button class="btn sm" data-mdatos="${m.id}">Guardar dirección y horario</button></div>`}
       <div class="og"><span class="eyebrow">Usos</span>${usos.length ? `<ul class="mb-usos">${usos.map((u) => `<li class="${u.deshecho ? "anul" : ""}"><span class="num">${new Date(u.at).toLocaleString("es-AR", { timeZone: TZ, day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</span><b class="num">${u.cantidad}</b><span>${u.canal === "envio" ? "Envío" : "Mostrador"} · ${esc(u.quien)}${u.deshecho ? " · deshecho" : ""}</span>${!u.deshecho && new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(u.at)) === hoy() ? `<button class="linkbtn" data-mdesh="${u.id}">Deshacer</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted">Todavía no usó ningún combo.</p>`}</div>
       ${!m.pausas && !m.vencida ? `<div class="og"><span class="eyebrow">Pausa (una por membresía)</span><div class="chips">${[1, 2, 3, 5, 7].map((d) => `<button data-mpausa="${m.id}:${d}">${d} día${d === 1 ? "" : "s"}</button>`).join("")}</div><p class="hintp">Corre el vencimiento esos días (vacaciones, enfermedad).</p></div>` : ""}
       ${!m.usados ? `<div class="og"><span class="eyebrow">¿Se cargó por error?</span><input class="inp" id="mAnMot" maxlength="140" placeholder="Por qué se anula"><button class="linkbtn" data-manul="${m.id}">Anular membresía y su cobro</button></div>` : ""}`);
@@ -933,7 +975,7 @@
   function mAltaSheet() {
     if (!needMe()) return;
     const pl = planesM(); if (!pl.length) return toast("No hay planes cargados");
-    MA = { tel: "", nombre: "", plan: pl[0].id, pago: ls.get("setto-local-pago", "efectivo"), card: null, seq: 0, sending: false };
+    MA = { tel: "", nombre: "", dir: "", hor: "", plan: pl[0].id, pago: ls.get("setto-local-pago", "efectivo"), card: null, seq: 0, sending: false };
     drawMAlta(); const i = $("#maTel"); if (i) i.focus();
   }
   function drawMAlta() {
@@ -942,6 +984,8 @@
     openSheet(`<div class="sh"><h3>Nueva membresía</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
       <label class="f">Celular<input class="inp" id="maTel" type="tel" inputmode="tel" maxlength="20" placeholder="223 347-1277" autocomplete="off" value="${esc(MA.tel)}"></label>
       <label class="f">Nombre<input class="inp" id="maNom" maxlength="40" placeholder="Nombre y apellido" autocomplete="off" value="${esc(MA.nombre)}"></label>
+      <div class="og lpf"><label class="f">Dirección para envíos<input class="inp" id="maDir" maxlength="120" placeholder="Calle, número y local (opcional)" autocomplete="off" value="${esc(MA.dir)}"></label>
+        <label class="f">Horario habitual<select class="inp" id="maHor">${horasOpts(MA.hor)}</select></label></div>
       <div id="maInfo" class="cl-h">${MA.card ? esc(MA.card.txt) : ""}</div>
       <div class="og"><span class="eyebrow">Plan</span><div class="chips">${planesM().map((x) => `<button data-mplan="${esc(x.id)}" aria-pressed="${x.id === p.id}">${esc(x.nombre)} · ${money(x.precio)}</button>`).join("")}</div>
         <p class="hintp">${p.combos} combos para usar en ${p.dias} días${p.detalle ? ` (${esc(p.detalle)})` : ""}. ${esc((M.cfg || {}).combo || "")}</p></div>
@@ -972,6 +1016,7 @@
     MA.sending = true; drawMAlta();
     try {
       const r = fail(await sb.rpc("membresia_alta", { p_phone: MA.tel, p_nombre: MA.nombre.trim(), p_plan: MA.plan, p_pago: MA.pago, p_quien: S.me }));
+      if ((MA.dir.trim() || MA.hor) && !M.falta081) { try { fail(await sb.rpc("membresia_datos", { p_id: r.membresia.id, p_direccion: MA.dir, p_horario: MA.hor })); } catch (err) { setTimeout(() => toast("La dirección no se guardó: " + err.message), 2800); } }
       ls.set("setto-local-pago", MA.pago);
       let c = r.comanda; S.comandas = [c, ...S.comandas.filter((x) => x.id !== c.id)];
       MA = null; await loadMembresias(); closeSheet(); render();
@@ -992,6 +1037,13 @@
         <label class="f">Combos<input class="inp num" data-mc="${i}:combos" inputmode="numeric" value="${esc(p.combos)}"></label>
         <label class="f">Días<input class="inp num" data-mc="${i}:dias" inputmode="numeric" value="${esc(p.dias)}"></label></div>
         <label class="f">Detalle<input class="inp" data-mc="${i}:detalle" maxlength="40" value="${esc(p.detalle || "")}"></label></div>`).join("")}
+      ${M.falta081 ? "" : (() => { const e = envCfg(), dias = e.dias || [1, 2, 3, 4, 5]; return `<div class="og mc-plan"><span class="eyebrow">Envíos</span>
+        <label class="tg"><input type="checkbox" id="meAct" ${e.activo === false ? "" : "checked"}> Se puede pedir con envío desde “Mi membresía”</label>
+        <div class="mc-row"><label class="f">Desde<input class="inp" id="meDesde" type="time" step="900" value="${esc(e.desde || "09:00")}"></label><label class="f">Hasta<input class="inp" id="meHasta" type="time" step="900" value="${esc(e.hasta || "18:00")}"></label>
+          <label class="f">Combos por franja<input class="inp num" id="meCupo" inputmode="numeric" value="${esc(e.cupo_franja ?? 6)}"></label><label class="f">Cancelar hasta (min)<input class="inp num" id="meCanc" inputmode="numeric" value="${esc(e.cancelar ?? 15)}"></label></div>
+        <div class="chips">${["L", "M", "X", "J", "V", "S", "D"].map((l, i) => `<button data-media="${i + 1}" aria-pressed="${dias.includes(i + 1)}">${l}</button>`).join("")}</div>
+        <label class="f">Zona (la ve el cliente)<input class="inp" id="meZona" maxlength="80" value="${esc(e.zona || "")}"></label>
+        <p class="hintp">Franjas de 15 min. Se puede pedir hasta ${esc(e.anticipacion ?? 15)} min antes de cada franja.</p></div>`; })()}
       <button class="btn solid big wide" data-mcfgok>Guardar</button>
       <p class="hintp">Los cambios valen para las altas nuevas. Las membresías ya vendidas mantienen su precio, combos y fechas.</p>`);
   }
@@ -999,6 +1051,8 @@
     const planes = planesM().map((p) => Object.assign({}, p));
     document.querySelectorAll("#sheet [data-mc]").forEach((i) => { const [k, f] = i.dataset.mc.split(":"); planes[+k][f] = ["precio", "combos", "dias"].includes(f) ? parseMoney(i.value) : i.value.trim(); });
     const value = { activo: $("#mcAct").checked, cupo: parseMoney($("#mcCupo").value) || 0, combo: $("#mcCombo").value.trim(), planes };
+    if ($("#meAct")) value.envios = Object.assign({}, envCfg(), { activo: $("#meAct").checked, desde: $("#meDesde").value, hasta: $("#meHasta").value, cupo_franja: parseMoney($("#meCupo").value) || 0,
+      cancelar: parseMoney($("#meCanc").value) || 0, zona: $("#meZona").value.trim(), dias: [...document.querySelectorAll("#sheet [data-media]")].filter((x) => x.getAttribute("aria-pressed") === "true").map((x) => +x.dataset.media) });
     b.disabled = true;
     try { M.cfg = fail(await sb.rpc("membresia_config", { p_value: value })); closeSheet(); toast("Planes guardados"); vMembresias(); }
     catch (e) { b.disabled = false; toast(e.message); }
@@ -1033,12 +1087,14 @@
     else if (t.id === "mQ") { M.q = t.value; mRedrawGrid(); }
     else if (t.id === "maTel" && MA) { const antes = telDig(MA.tel); MA.tel = t.value; if (telDig(MA.tel) !== antes) mAltaBuscar(); }
     else if (t.id === "maNom" && MA) MA.nombre = t.value;
+    else if (t.id === "maDir" && MA) MA.dir = t.value;
     else if (t.id === "oNota" && O) O.nota = t.value;
     else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); }
     else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "tkWa") { S.wa = e.target.checked; return; }
+    if (e.target.id === "maHor" && MA) { MA.hor = e.target.value; return; }
     if (e.target.id === "aActivo") { const v = e.target.checked; guardarArca({ activo: v }).then((ok) => { if (ok) toast(v ? "Facturación ARCA activada" : "Facturación ARCA apagada"); cfgSheet(); render(); }); return; }
     if (e.target.id === "lGuardar" && L) { L.guardar = e.target.checked; const bx = $("#lCatBox"); if (bx) bx.hidden = !L.guardar; return; }
     const k = e.target.dataset && e.target.dataset.pcfg; if (!k) return;
@@ -1137,8 +1193,13 @@
       catch (err) { b.disabled = false; toast(err.message); }
       return;
     }
+    if (d.menvdia) { M.envDia = +d.menvdia; await loadEnvios(); return vMembresias(); }
+    if (d.mentregar) { b.disabled = true; try { fail(await sb.rpc("membresia_entregar", { p_id: d.mentregar, p_quien: S.me })); await loadEnvios(); } catch (err) { toast(err.message); } return vMembresias(); }
+    if (d.mpcancel) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Cancelar? El combo vuelve a su saldo"; return; } b.disabled = true; try { fail(await sb.rpc("membresia_pedido_cancelar", { p_id: d.mpcancel, p_quien: S.me })); toast("Pedido cancelado · el combo volvió al saldo"); await loadMembresias(); } catch (err) { toast(err.message); } return vMembresias(); }
+    if (d.mdatos) { b.disabled = true; try { const m = fail(await sb.rpc("membresia_datos", { p_id: d.mdatos, p_direccion: $("#mdDir").value, p_horario: $("#mdHor").value })); mPone(m); toast("Dirección y horario guardados"); } catch (err) { toast(err.message); } b.disabled = false; return; }
     if (d.mcfg !== undefined) return mCfgSheet();
     if (d.mcfgok !== undefined) return mCfgGuardar(b);
+    if (d.media) { b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); return; }
     /* sumar a alguien al Club a mano */
     if (d.clubnew !== undefined) return clubNuevoSheet();
     if (d.clubok !== undefined) return clubNuevoGuardar(b);

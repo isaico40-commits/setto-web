@@ -311,3 +311,18 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .lsheet .chips a.btn{padding:10px 16px;font-size:.92rem;text-decoration:none}
 .bc.mb .bh{border:0;background:none;padding:0;text-align:left;width:100%;cursor:pointer;font:inherit;color:inherit}
 .bc.mb .bh .bnom{font-family:var(--display);font-weight:400;font-size:1.3rem}
+.mbe{background:var(--card);border:var(--line);border-radius:20px;padding:14px;margin:0 0 14px;display:grid;gap:10px;box-shadow:var(--sombra-chica)}
+.mbe-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mbe-top h2{font-family:var(--display);font-weight:400;font-size:1.4rem;margin:0}
+.mbe-top .chips button{padding:6px 14px;font-size:.86rem}
+.mbe-fr{display:grid;grid-template-columns:64px 1fr;gap:10px;align-items:start;border-top:1px dashed color-mix(in srgb,var(--turquesa) 40%,transparent);padding-top:10px}
+.mbe-h{font-family:var(--display);font-weight:400;font-size:1.35rem;color:var(--turquesa);line-height:1.2}
+.mbe-fr.tarde .mbe-h{color:#c0562f}
+.mbe-list{display:grid;gap:8px}
+.mbe-p{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.mbe-p.ok{opacity:.55}
+.mbe-d{font-size:.95rem;line-height:1.35;min-width:0}
+.mbe-d span{color:var(--ink-2);font-size:.86rem}
+.mbe-d .mbe-n{color:var(--ink);font-weight:600}
+.mbe-d em{display:block;font-size:.86rem;color:#8a4b2e;font-weight:600}
+.mbe-b{display:flex;gap:8px;align-items:center}
