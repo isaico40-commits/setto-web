@@ -65,6 +65,13 @@
   .mm-peds li.e-cancelado{opacity:.5}
   .mm-toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,30px);background:var(--ink);color:#fff;border-radius:16px;padding:12px 16px;font-size:.92rem;font-weight:600;opacity:0;transition:.25s;max-width:calc(100% - 32px);z-index:9;pointer-events:none}
   .mm-toast.on{opacity:1;transform:translate(-50%,0)}
+  .mm-dl{margin:0;display:grid;gap:8px}
+  .mm-dl div{display:grid;grid-template-columns:84px minmax(0,1fr);gap:10px;align-items:baseline;border-bottom:1px dashed color-mix(in srgb,var(--turquesa) 30%,transparent);padding-bottom:7px}
+  .mm-dl dt{font-size:.74rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--turquesa)}
+  .mm-dl dd{margin:0;font-weight:600}
+  .mm-av{display:grid;gap:8px;background:var(--bg-2);border-radius:14px;padding:11px 13px;font-size:.9rem}
+  .mm-av .mm-btn,.mm-av .mm-link{justify-self:start}
+  .mm-hab > .mm-btn.ghost{justify-self:stretch}
   /* celus angostos o con letra grande: nada se pasa del ancho de la pantalla */
   html,body{overflow-x:hidden}
   .mm,.mm-card,.mm-box,.mm-g,.mm-f{grid-template-columns:minmax(0,1fr);min-width:0}
