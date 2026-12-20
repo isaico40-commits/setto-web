@@ -35,6 +35,13 @@
     if (r.error) return nada("No pudimos cargar tu membresía");
     if (!r.data) return nada("No encontramos tu membresía");
     M = r.data;
+    // link viejo sin combos (o vencido) y la renovación ya arrancó: pasamos a la nueva y la dejamos guardada
+    const sg = M.siguiente;
+    if (sg && sg.token && sg.desde <= M.hoy && (M.saldo <= 0 || M.hoy > M.hasta) && sg.token !== token) {
+      token = sg.token; try { localStorage.setItem("setto-mm", token); } catch (_) {}
+      if (qs.get("m")) history.replaceState(null, "", "membresia.html?m=" + encodeURIComponent(token));
+      return cargar();
+    }
     if (!WA) { try { const w = await sb.from("settings").select("value").eq("key", "whatsapp").maybeSingle(); WA = String((w.data && w.data.value) || "").replace(/\D/g, ""); } catch (_) {} }
     dibujar();
   }
