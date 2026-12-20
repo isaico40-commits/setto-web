@@ -567,6 +567,8 @@
       dias: [{ fecha: "2026-10-27", volumen: 9, costo: 0.24 }, { fecha: "2026-10-28", volumen: 6, costo: 0.16 }, { fecha: "2026-10-29", volumen: 8, costo: 0.24 }] }; },
     async createTemplate(p) { const db = dbLoad(); const l = await this.listTemplates(); if (l.some((t) => t.nombre === p.nombre)) throw new Error("Ya hay una plantilla con ese nombre. Usá otro (por ejemplo, sumale _v2)");
       db.templates = [{ nombre: p.nombre, idioma: p.idioma || "es_AR", estado: "PENDING", categoria: "MARKETING", motivo: null, ...window.SettoPlantillas.desdeEditor(p) }, ...l]; dbSave(db); return { ok: true, estado: "PENDING" }; },
+    async createSelloTemplate() { const db = dbLoad(); const l = await this.listTemplates(); if (!l.some((t) => t.nombre === "sello_local_v1")) db.templates = [{ nombre: "sello_local_v1", idioma: "es_AR", estado: "PENDING", categoria: "UTILITY", motivo: null, encabezado: "", pie: "Setto · Mar del Plata",
+      cuerpo: "Sumamos 1 sello a tu tarjeta del Setto Club por tu compra en el local. Ya llevás {{1}} de {{2}} sellos.", ejemplos: ["3", "8"], botones: [{ tipo: "QUICK_REPLY", texto: "Ver mi tarjeta" }] }, ...l]; dbSave(db); return { ok: true, estado: "PENDING" }; },
     async syncAudiencias() { throw new Error("En modo demo no hay conexión con Meta"); },
     async crmActividad() { return { mensajes: [], sync: [] }; },
     async respuestasCampanas() { return []; },
@@ -866,6 +868,7 @@
     async sendCampaign(id, prueba) { return fn("whatsapp-campana", { campaign_id: id, prueba: prueba ? normPhone(prueba) || prueba : null }); },
     async listTemplates() { return (await fn("whatsapp-plantillas", { accion: "listar" })).plantillas || []; },
     async createTemplate(p) { return fn("whatsapp-plantillas", { accion: "crear", plantilla: p }); },
+    async createSelloTemplate() { return fn("whatsapp-plantillas", { accion: "crear_sello" }); },
     async listAutomations() { const { data, error } = await sb.from("marketing_automations").select("*").order("created_at", { ascending: false }); fail(error); return data || []; },
     async createAutomation(a) { const { data, error } = await sb.from("marketing_automations").insert({ ...a, activa: false }).select().single(); fail(error); return data; },
     async updateAutomation(id, c) { const { data, error } = await sb.from("marketing_automations").update(c).eq("id", id).select().single(); fail(error); return data; },

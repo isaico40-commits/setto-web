@@ -282,3 +282,44 @@ export function resumenGasto(pa: any) {
     dias: Object.entries(dias).sort(([a], [b]) => a.localeCompare(b)).map(([fecha, x]) => ({ fecha, volumen: x.volumen, costo: r2(x.costo) })),
   };
 }
+
+/* ---------------- Local: sello sumado en el mostrador + reseña de la comanda (migración 083) ---------------- */
+// Plantilla de UTILIDAD (no marketing): avisa un sello de una compra que ya pasó. Botón de respuesta rápida "Ver mi tarjeta":
+// al tocarlo se abre la ventana gratis de 24 h, el webhook le contesta con la tarjeta y después sale gratis el pedido de reseña.
+export const BOTON_TARJETA = "Ver mi tarjeta";
+export const CUERPO_SELLO = "Sumamos 1 sello a tu tarjeta del Setto Club por tu compra en el local. Ya llevás {{1}} de {{2}} sellos.";
+export function plantillaSello(nombre: string, idioma = "es_AR") {
+  return { name: nombre, language: idioma, category: "UTILITY", components: [
+    { type: "BODY", text: CUERPO_SELLO, example: { body_text: [["3", "8"]] } },
+    { type: "FOOTER", text: "Setto · Mar del Plata" },
+    { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: BOTON_TARJETA }] },
+  ] };
+}
+type ClubCfg = { meta?: number; premio?: string; premio_set?: boolean; premio_descuento?: number } | null;
+export function premioClub(c: ClubCfg) {
+  const propio = String(c?.premio || "").trim(); if (propio) return propio;
+  const d = c?.premio_descuento ?? 35, op: string[] = [];
+  if (c?.premio_set !== false) op.push("un set de regalo");
+  if (d > 0) op.push(`${d}% off en esa compra`);
+  return op.join(" o ") || "tu premio";
+}
+// respuesta al botón "Ver mi tarjeta" (texto libre: nos acaba de escribir)
+export function textoTarjeta(sellos: number, club: ClubCfg, sitio: string, phone: string) {
+  const meta = Number(club?.meta) || 8, falta = Math.max(0, meta - sellos);
+  const link = `${String(sitio || "").replace(/\/$/, "")}/?tarjeta=${soloDigitos(phone)}#club`;
+  if (falta === 0) return `¡Completaste tu tarjeta del Setto Club! 🎉 Tenés ${sellos} de ${meta} sellos.\n\nAvisanos en tu próxima compra, en el local o en la web, y te damos ${premioClub(club)}.\n\nTu tarjeta: ${link}`;
+  return `Tu tarjeta del Setto Club: ${sellos} de ${meta} sellos 🤍\nTe ${falta === 1 ? "falta 1" : `faltan ${falta}`} para ${premioClub(club)}.\n\nLa podés ver cuando quieras acá: ${link}`;
+}
+// "tu Strawberry Matcha", "tu Strawberry Matcha y tu Mochi Frutilla" o "tu compra" si llevó más cosas
+export function queCompro(items: { nombre?: string }[]) {
+  const n = [...new Set((items || []).map((i) => String(i?.nombre || "").trim()).filter((x) => x && !/^(envío|envio|premio)/i.test(x)))];
+  if (n.length === 1) return `tu ${n[0]}`;
+  if (n.length === 2) return `tu ${n[0]} y tu ${n[1]}`;
+  return "tu compra en Setto";
+}
+export const SELLO_RESENA_LOCAL = "Como es tu primera compra, si nos dejás tu reseña con un comentario o una foto, te regalamos 1 sello extra del Setto Club 🎁";
+export function textoResenaLocal(items: { nombre?: string }[], code: string, sitio: string, regalo: boolean) {
+  const link = `${String(sitio || "").replace(/\/$/, "")}/listo?local=${encodeURIComponent(code)}`;
+  const que = queCompro(items);
+  return `¿Qué te ${/ y tu /.test(que) ? "parecieron" : "pareció"} ${que}? 🤍\n\nSi tenés un minuto, contanos acá (con foto si querés):\n${link}${regalo ? `\n\n${SELLO_RESENA_LOCAL}` : ""}`;
+}

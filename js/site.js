@@ -1158,6 +1158,11 @@
     const premio = esc(premioTxt()).replace("un set de regalo", "<b>un set de regalo</b>").replace(/(\d+% off)/, "<b>$1</b>");
     $("#clubPremio").innerHTML = `Con ${c.meta || 8} sellos, tu pedido viene con ${premio}.` + (c.minimo > 0 ? ` Suman los pedidos desde ${esc(money(c.minimo))}.` : "");
     renderValor();
+    // link "Ver mi tarjeta" del WhatsApp del local (?tarjeta=<celular>#club): busca la tarjeta sola una vez
+    if (tarjetaAlCargar && c.activo !== false && $("#cardForm")) {
+      $("#cardPhone").value = tarjetaAlCargar; tarjetaAlCargar = "";
+      $("#cardForm").requestSubmit(); setTimeout(() => $("#club").scrollIntoView({ behavior: "smooth" }), 300);
+    }
 
     renderBeneficios();
     $("#mnavClub").hidden = !clubOn(); document.querySelectorAll("[data-clubtag]").forEach((t) => (t.hidden = !clubOn()));
@@ -1195,6 +1200,7 @@
   }
   window.SettoMaquinita = abrirMaq; // Mochito la abre desde su globo
   // la maquinita ya no tiene página propia: /maquinita y /?maquinita abren el pop up
+  let tarjetaAlCargar = PAGE === "home" ? String(new URLSearchParams(location.search).get("tarjeta") || "").replace(/\D/g, "").slice(0, 15) : "";
   let maqAlCargar = new URLSearchParams(location.search).has("maquinita"); // se abre cuando llegan los ajustes
   if (maqAlCargar) { try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PAGE : "") + location.hash); } catch (_) {} }
   // link directo a un producto para anuncios y WhatsApp: /?producto=set-yoru o /?producto=spooky-set (id o nombre). Abre su ficha cuando llega la carta.
