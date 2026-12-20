@@ -1,5 +1,6 @@
 /* Mi membresía: el cliente ve su saldo y pide sus combos con envío, con el link que le pasa el equipo (membresia.html?m=<token>).
-   Usa las funciones públicas de las migraciones 080 y 081 (membresia_ver, membresia_mis_datos, membresia_pedir, membresia_cancelar):
+   Usa las funciones públicas de las migraciones 080, 081 y 082 (membresia_ver, membresia_mis_datos, membresia_pedir, membresia_cancelar,
+   membresia_responder, membresia_push_suscribir/desuscribir):
    solo tocan esa membresía, sin el celular completo ni datos de otros. */
 (function () {
   const cfg = window.SETTO_CONFIG || {};
@@ -13,14 +14,18 @@
   const diaTxt = (d, hoy) => { const dif = Math.round((Date.UTC(...ymd(d).map((v, i) => (i === 1 ? v - 1 : v))) - Date.UTC(...ymd(hoy).map((v, i) => (i === 1 ? v - 1 : v)))) / 864e5); return dif === 0 ? "Hoy" : dif === 1 ? "Mañana" : fecha(d); };
   const head = `<div class="mm-top"><a href="/" aria-label="Ir a Setto"><img src="img/logo.svg" alt="Setto"></a><span class="eyebrow">Mi membresía</span></div>`;
   const nada = (t) => { box.innerHTML = `${head}<div class="mm-card"><h1>${t}</h1><p class="muted">Si te pasaron un link, abrilo de nuevo desde el mensaje. Si sigue sin andar, preguntanos en el local.</p></div>`; };
-  const token = new URLSearchParams(location.search).get("m") || "";
+  const qs = new URLSearchParams(location.search);
+  let token = qs.get("m") || "";
+  // el ícono de inicio puede abrir la página sin el link: usamos el último guardado en este celu
+  try { if (token) localStorage.setItem("setto-mm", token); else token = localStorage.getItem("setto-mm") || ""; } catch (_) {}
+  const diaAviso = qs.get("dia"); // vino desde el aviso del día
   if (!token) return nada("No encontramos tu membresía");
   if (!cfg.supabaseUrl || !window.supabase) return nada("La membresía no está disponible en este momento");
   const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
   const clean = (m) => String(m || "").replace(/^.*?ERROR:\s*/, "").replace(/\s*CONTEXT:.*$/s, "");
 
   let M = null; // lo que devuelve membresia_ver
-  const P = { dia: null, hora: null, cant: 1, bebida: "", nota: "", editDir: false, sending: false };
+  const P = { dia: null, hora: null, cant: 1, bebida: "", nota: "", editDir: false, sending: false, qBeb: "", qOtra: false, iosAyuda: false };
   let toastT;
   function toast(t) { let el = document.getElementById("mmToast"); if (!el) { el = document.createElement("div"); el.id = "mmToast"; el.className = "mm-toast"; el.setAttribute("role", "status"); document.body.appendChild(el); } el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 3200); }
 
@@ -35,7 +40,7 @@
     const r = await sb.rpc(fn, Object.assign({ p_token: token }, args));
     P.sending = false;
     if (r.error) { toast(clean(r.error.message)); dibujar(); return false; }
-    M = r.data; if (ok) toast(ok); dibujar(); return true;
+    M = r.data; if (ok || M.mensaje) toast(M.mensaje || ok); dibujar(); return true;
   }
 
   // ---------- pedir con envío ----------
@@ -72,7 +77,8 @@
       <label class="mm-f">Dirección<input id="mmDir" maxlength="120" autocomplete="street-address" placeholder="Calle, número y local u oficina" value="${esc(M.direccion || "")}"></label>
       ${e.zona ? `<p class="hint">Envíos: ${esc(e.zona)}.</p>` : ""}
       <label class="mm-f">Tu horario habitual (opcional)<select id="mmHor">${horariosOpts(M.horario || "")}</select></label>
-      <p class="hint">Con tu horario habitual te dejamos ese turno elegido cada vez que pidas.</p>
+      <p class="hint">Con tu horario habitual te avisamos 30 min antes para confirmar tu café, y te dejamos ese turno elegido cada vez que pidas.</p>
+      <label class="mm-f">Tu bebida de siempre<select id="mmBeb">${(M.bebidas || []).map((b) => `<option ${b === M.bebida ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label>
       <div class="mm-acts"><button class="mm-btn" data-guardar ${P.sending ? "disabled" : ""}>Guardar</button>${M.direccion ? `<button class="mm-link" data-nodir>Cancelar</button>` : ""}</div></div>`;
   }
   function pedirHtml() {
@@ -89,6 +95,62 @@
       <label class="mm-f">Nota (opcional)<input id="mmNota" maxlength="140" placeholder="Ej.: sin azúcar, tocar timbre 2B" value="${esc(P.nota)}"></label>
       <button class="mm-btn big" data-pedir ${listo && !P.sending ? "" : "disabled"}>${P.sending ? "Pidiendo…" : !P.bebida ? "Elegí la bebida" : `Pedir ${P.cant} combo${P.cant === 1 ? "" : "s"}${P.hora ? " · " + diaTxt(P.dia, M.hoy).toLowerCase() + " " + P.hora : ""}`}</button>
       <p class="hint">Se descuenta${P.cant === 1 ? "" : "n"} de tu saldo al pedir. Podés cancelar hasta ${M.envios.cancelar} min antes del horario y ${P.cant === 1 ? "vuelve" : "vuelven"} a tu saldo.</p></div>`;
+  }
+  // la pregunta del día: lo mismo que el aviso, para responder desde la página
+  function preguntaHtml() {
+    const q = M.pregunta; if (!q) return "";
+    const beb = P.qBeb || q.bebida;
+    return `<div class="mm-card mm-q" id="mmQ"><h2>¿Querés tu café de hoy?</h2>
+      <p>Te llevamos un <b>${esc(beb)} + medialuna</b> a las <b>${esc(q.hora)}</b> a ${esc(M.direccion || "tu dirección")}.
+        ${P.qOtra ? "" : `<button class="mm-link" data-qotra>Otra bebida</button>`}</p>
+      ${P.qOtra ? `<div class="mm-chips">${(M.bebidas || []).map((b) => `<button data-qbeb="${esc(b)}" aria-pressed="${b === beb}">${esc(b)}</button>`).join("")}</div>` : ""}
+      <div class="mm-acts"><button class="mm-btn" data-resp="si" ${P.sending ? "disabled" : ""}>Sí, traelo</button><button class="mm-btn ghost" data-resp="no" ${P.sending ? "disabled" : ""}>Hoy no</button></div>
+      <p class="hint">Se descuenta 1 combo. Podés cancelarlo hasta ${M.envios.cancelar} min antes.</p></div>`;
+  }
+  // avisos push en este dispositivo
+  const esIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const instalada = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const pushOk = () => !!cfg.vapidPublicKey && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const claveVapid = (k) => { const b = atob((k + "=".repeat((4 - (k.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+  let pushSub = null; // suscripción de este navegador, si hay
+  async function leerPush() {
+    if (!pushOk() || Notification.permission !== "granted") return;
+    try { const reg = await navigator.serviceWorker.getRegistration("/sw.js"); pushSub = reg ? await reg.pushManager.getSubscription() : null; } catch (_) { pushSub = null; }
+    try { pushSub = pushSub && localStorage.getItem("setto-mm-push") === pushSub.endpoint ? pushSub : null; } catch (_) {}
+    dibujar();
+  }
+  function avisosHtml() {
+    if (!M.horario) return `<div class="mm-box"><b>Avisos</b><span>Elegí tu horario habitual y te avisamos 30 min antes para confirmar tu café.</span><button class="mm-link" data-editdir>Elegir horario</button></div>`;
+    if (!pushOk()) {
+      if (!esIOS || instalada) return "";
+      return `<div class="mm-box"><b>Avisos en iPhone</b>${P.iosAyuda ? `<span>Tocá <b>Compartir</b> en Safari, elegí <b>Agregar a inicio</b> y abrí Setto desde ese ícono. Ahí activás los avisos (iOS 16.4 o más nuevo).</span>` : `<span>Para recibir el aviso de las ${esc(M.horario)} necesitás agregar esta página a tu inicio.</span><button class="mm-link" data-iosayuda>Cómo hacerlo</button>`}</div>`;
+    }
+    if (Notification.permission === "denied") return `<div class="mm-box"><b>Avisos bloqueados</b><span>Si querés el aviso diario, activá las notificaciones de Setto en los ajustes del navegador.</span></div>`;
+    if (pushSub) return `<div class="mm-box"><b>🔔 Avisos activados</b><span>Todos los días de envío, a las ${esc(menosMedia(M.horario))}, te preguntamos si querés tu café de las ${esc(M.horario)}.</span><button class="mm-link" data-pushoff>Desactivar</button></div>`;
+    return `<div class="mm-box"><b>Avisos</b><span>Te avisamos a las ${esc(menosMedia(M.horario))} y confirmás tu café de las ${esc(M.horario)} con un toque. Sin respuesta, no se prepara nada.</span><button class="mm-btn" data-pushon ${P.sending ? "disabled" : ""}>🔔 Activar avisos</button></div>`;
+  }
+  const menosMedia = (h) => { const [a, b] = String(h).split(":").map(Number), t = (a * 60 + b - 30 + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+  async function activarPush() {
+    P.sending = true; dibujar();
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") throw new Error(perm === "denied" ? "Bloqueaste las notificaciones" : "Sin permiso no podemos avisarte");
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveVapid(cfg.vapidPublicKey) }));
+      const j = sub.toJSON();
+      const r = await sb.rpc("membresia_push_suscribir", { p_token: token, p_endpoint: sub.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+      if (r.error) throw new Error(clean(r.error.message));
+      try { localStorage.setItem("setto-mm-push", sub.endpoint); } catch (_) {}
+      pushSub = sub; toast("Listo: te avisamos antes de tu horario");
+    } catch (ex) { toast(ex.message || "No pudimos activar los avisos"); }
+    P.sending = false; dibujar();
+  }
+  async function desactivarPush() {
+    if (!pushSub) return;
+    await sb.rpc("membresia_push_desuscribir", { p_token: token, p_endpoint: pushSub.endpoint });
+    try { localStorage.removeItem("setto-mm-push"); } catch (_) {}
+    pushSub = null; toast("Avisos desactivados en este celu"); dibujar();
   }
   function pedidosHtml() {
     const ps = M.pedidos || []; if (!ps.length) return "";
@@ -113,8 +175,10 @@
         <div class="mm-dots" aria-hidden="true">${Array.from({ length: m.combos }, (_, i) => `<i class="${i < m.saldo ? "on" : ""}"></i>`).join("")}</div>
         <span class="mm-est${est[1] ? " off" : ""}">${esc(est[0])}</span>
       </div>
+      ${puedeEnvio && !P.editDir ? preguntaHtml() : ""}
       ${puedeEnvio ? (!m.direccion || P.editDir ? datosHtml() : pedirHtml()) : ""}
       ${pedidosHtml()}
+      ${puedeEnvio && m.direccion && !P.editDir ? avisosHtml() : ""}
       ${m.combo ? `<div class="mm-box"><b>Cada combo</b><span>${esc(m.combo)}</span></div>` : ""}
       ${!anulada && !vencida ? `<div class="mm-box"><span>Podés pasar por el local a retirar tu promo.</span></div>` : ""}
       ${m.siguiente ? `<div class="mm-box"><b>Ya renovaste</b><span>Tu próxima membresía ${esc(m.siguiente.plan)} (${m.siguiente.combos} combos) arranca el ${esc(fecha(m.siguiente.desde, true))}.</span><a class="btnl" href="membresia.html?m=${encodeURIComponent(m.siguiente.token)}">Ver la próxima</a></div>` : ""}
@@ -133,12 +197,18 @@
     if (d.hora) { P.hora = d.hora; return dibujar(); }
     if (d.beb) { P.bebida = d.beb; try { localStorage.setItem("setto-mm-bebida", d.beb); } catch (_) {} return dibujar(); }
     if (d.cant) { P.cant = Math.max(1, Math.min(M.saldo, P.cant + +d.cant)); return dibujar(); }
-    if (d.editdir !== undefined) { P.editDir = true; return dibujar(); }
+    if (d.editdir !== undefined) { P.editDir = true; dibujar(); return window.scrollTo({ top: 0, behavior: "smooth" }); }
+    if (d.qotra !== undefined) { P.qOtra = true; return dibujar(); }
+    if (d.qbeb) { P.qBeb = d.qbeb; return dibujar(); }
+    if (d.resp) { if (await llamar("membresia_responder", { p_dia: M.pregunta.dia, p_respuesta: d.resp, p_bebida: d.resp === "si" ? P.qBeb || null : null })) { P.qOtra = false; P.qBeb = ""; } return; }
+    if (d.pushon !== undefined) return activarPush();
+    if (d.pushoff !== undefined) return desactivarPush();
+    if (d.iosayuda !== undefined) { P.iosAyuda = true; return dibujar(); }
     if (d.nodir !== undefined) { P.editDir = false; return dibujar(); }
     if (d.guardar !== undefined) {
-      const dir = (document.getElementById("mmDir") || {}).value || "", hor = (document.getElementById("mmHor") || {}).value || "";
+      const dir = (document.getElementById("mmDir") || {}).value || "", hor = (document.getElementById("mmHor") || {}).value || "", beb = (document.getElementById("mmBeb") || {}).value || "";
       if (dir.trim().length < 5) { toast("Escribí la dirección completa (calle y número)"); return document.getElementById("mmDir").focus(); }
-      if (await llamar("membresia_mis_datos", { p_direccion: dir, p_horario: hor || null }, "Dirección guardada")) { P.editDir = false; P.hora = null; dibujar(); }
+      if (await llamar("membresia_mis_datos", { p_direccion: dir, p_horario: hor || null, p_bebida: beb || null }, "Datos guardados")) { P.editDir = false; P.hora = null; dibujar(); }
       return;
     }
     if (d.pedir !== undefined) {
@@ -152,7 +222,7 @@
     }
   });
 
-  cargar();
+  cargar().then(() => { leerPush(); const q = document.getElementById("mmQ"); if (diaAviso && q) q.scrollIntoView({ block: "center" }); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) cargar(); });
   setInterval(() => { if (!document.hidden && !P.sending) cargar(); }, 60000); // franjas que cierran y pedidos entregados
 })();

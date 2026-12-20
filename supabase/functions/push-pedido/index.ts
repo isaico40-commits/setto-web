@@ -3,6 +3,8 @@
 // Con tipo "drop" (migración 026) avisa el lanzamiento de la edición especial a todos los anotados en drop_subs.
 // Con tipo "equipo" (migraciones 027, 028 y 050) avisa al equipo: pedido nuevo, gift card, cambio resuelto, reseña o tarea nueva en la caja
 // (la tarea no le llega al dispositivo de quien la cargó). Sin JWT: se valida con x-setto-hook.
+// Con tipo "membresia" (migración 082) avisa al miembro: "¿Querés tu café de hoy?" (Sí / Hoy no) 30 min antes de su horario,
+// y "Tu café llegó" cuando el equipo lo marca entregado.
 // Las claves (hook y VAPID) se leen de Vault con push_config(); SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY ya vienen.
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -94,6 +96,38 @@ async function avisarEquipo(evento: string, id: string) {
   return Response.json({ enviadas: ok, de: subs.length });
 }
 
+const DSEM = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+// aviso de la membresía de café: pregunta del día o "llegó"
+async function avisarMembresia(evento: string, id: string) {
+  const { data: d } = await sb.rpc("membresia_aviso_datos", { p_evento: evento, p_id: id });
+  if (!d || !(d.subs ?? []).length) return new Response("sin aviso", { status: 200 });
+  const url = `/membresia.html?m=${encodeURIComponent(d.token)}`;
+  let n: Record<string, unknown>, ttl = 3600;
+  if (evento === "entregado") {
+    const p = d.pedido;
+    n = { title: "☕ Tu café llegó", body: `${p.cantidad > 1 ? p.cantidad + " × " : ""}${p.bebida} + medialuna. ¡Que lo disfrutes! Te quedan ${d.saldo}.`, url, tag: `mb-llego-${id}` };
+  } else {
+    const q = d.pregunta;
+    const [y, m, dd] = String(d.hasta).split("-").map(Number);
+    const dias = Math.round((Date.UTC(y, m - 1, dd) - Date.parse(d.hoy + "T00:00:00Z")) / 864e5);
+    const vence = dias <= 2 ? ` Tus combos vencen el ${DSEM[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]} ${dd}/${m}.` : "";
+    n = {
+      title: `☕ ${d.nombre ? d.nombre + ", ¿" : "¿"}querés tu café de hoy?`,
+      body: `Te llevamos un ${q.bebida} + medialuna a las ${q.hora}. Te quedan ${d.saldo}.${vence}`,
+      url: `${url}&dia=${q.dia}`, tag: `mb-hoy-${q.dia}`,
+      actions: [{ action: "si", title: "Sí, traelo" }, { action: "no", title: "Hoy no" }],
+      // el service worker responde directo desde el aviso, sin abrir la página
+      rpc: { url: `${env("SUPABASE_URL")}/rest/v1/rpc/membresia_responder`, key: env("SUPABASE_ANON_KEY"), token: d.token, dia: q.dia },
+    };
+    // vale hasta que cierra el turno (15 min antes)
+    const [h, mi] = String(q.hora).split(":").map(Number);
+    ttl = Math.max(60, Math.round((Date.parse(`${q.dia}T${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}:00-03:00`) - Date.now()) / 1000) - 15 * 60);
+  }
+  const { ok, muertas } = await enviar(d.subs, JSON.stringify(n), ttl);
+  if (muertas.length) await sb.rpc("membresia_push_borrar", { p_endpoints: muertas });
+  return Response.json({ enviadas: ok, de: d.subs.length });
+}
+
 Deno.serve(async (req) => {
   const c = await config();
   if (req.method !== "POST" || req.headers.get("x-setto-hook") !== c.push_hook_secret) {
@@ -102,6 +136,7 @@ Deno.serve(async (req) => {
   const { order_id, tipo, evento, id } = await req.json().catch(() => ({}));
   if (tipo === "drop") return avisarDrop();
   if (tipo === "equipo") return avisarEquipo(evento, id);
+  if (tipo === "membresia") return avisarMembresia(evento, id);
   const { data: o } = await sb.from("orders").select("id,code,track,modo,status").eq("id", order_id).maybeSingle<Order>();
   const body = o && mensaje(tipo, o);
   if (!o || !body) return new Response("sin aviso", { status: 200 });
