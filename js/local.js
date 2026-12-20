@@ -44,7 +44,7 @@
   /* ---------- estado ---------- */
   const PAGOS = [["efectivo", "Efectivo"], ["qr", "QR Mercado Pago"], ["transferencia", "Transferencia"], ["tarjeta", "Tarjeta"]];
   const CATS_BASE = [["sets", "Sets"], ["dirty", "Dirty"], ["caliente", "Cafetería caliente"], ["smoothies", "Smoothies"], ["licuados", "Licuados"], ["limonadas", "Limonadas"], ["milkshakes", "Milkshakes"], ["mochis", "Mochis"], ["promos", "Promos"], ["comida", "Para comer"], ["extras", "Extras"], ["otros", "Otros"]];
-  const VISTAS = ["tickear", "pedidos", "hoy"];
+  const VISTAS = ["tickear", "pedidos", "hoy", "membresias"];
   const vistaDe = (h) => (h === "barra" ? "pedidos" : VISTAS.includes(h) ? h : null);
   const S = {
     me: (() => { try { return localStorage.getItem("setto-caja-yo") || ""; } catch (_) { return ""; } })(),
@@ -207,7 +207,7 @@
     app.innerHTML = `<header class="cbar lbar"><div class="wrap">
         <a class="logo" href="index.html" title="Ver el sitio"><img src="img/logo.svg" alt="Setto"></a>
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
-        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span></button>`).join("")}</nav>
+        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span></button>`).join("")}</nav>
         <span class="sp"></span>
         <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club">＋ Club</button>
         <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
@@ -224,9 +224,9 @@
     if (nb) { nb.textContent = enBarra; nb.hidden = !enBarra; }
     if (nh) { nh.textContent = sinCobrar; nh.hidden = !sinCobrar; nh.title = `${sinCobrar} sin cobrar`; }
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span>`;
-    ({ tickear: vTickear, pedidos: vPedidos, hoy: vHoy })[S.view]();
+    ({ tickear: vTickear, pedidos: vPedidos, hoy: vHoy, membresias: vMembresias })[S.view]();
   }
-  function go(v) { S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); }
+  function go(v) { S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); if (v === "membresias" && M.cargado) loadMembresias().then(() => { if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }); }
 
   /* ---------- TICKEAR ---------- */
   function tileHtml(p) {
@@ -853,9 +853,160 @@
     } catch (e) { b.disabled = false; b.textContent = "Sumar al Club"; toast(e.message); }
   }
 
+  /* ---------- MEMBRESÍAS (migración 080): alta cobrada, saldo y uso en el mostrador ----------
+     Sin QR ni tarjeta: se busca al miembro por nombre o celular y se toca "Usar 1". La base valida saldo, fechas y cupo. */
+  const M = { cfg: null, miembros: [], ocupados: 0, q: "", cargado: false, falta080: false, error: "" };
+  let MA = null; // hoja de alta
+  const es080 = (m) => /membresia/i.test(m || "") && /does not exist|no existe|schema cache|Could not find/i.test(m || "");
+  const fechaCorta = (d) => { if (!d) return ""; const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number); return ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][new Date(Date.UTC(y, m - 1, dd, 12)).getUTCDay()] + ` ${dd}/${m}`; };
+  const linkMembresia = (m) => location.origin + "/membresia.html?m=" + encodeURIComponent(m.token);
+  const planesM = () => ((M.cfg || {}).planes || []);
+  async function loadMembresias() {
+    const r = await sb.rpc("membresia_lista");
+    if (r.error) { if (es080(r.error.message)) M.falta080 = true; else M.error = clean(r.error.message); }
+    else { M.falta080 = false; M.error = ""; M.cfg = r.data.cfg || {}; M.miembros = r.data.miembros || []; M.ocupados = r.data.ocupados || 0; }
+    M.cargado = true;
+  }
+  const mPone = (m) => { M.miembros = M.miembros.some((x) => x.id === m.id) ? M.miembros.map((x) => (x.id === m.id ? m : x)) : [...M.miembros, m]; };
+  function mEstado(m) {
+    if (m.por_empezar) return `<span class="tag">Arranca ${esc(fechaCorta(m.desde))}</span>`;
+    if (m.vencida) return `<span class="tag sc">Venció ${esc(fechaCorta(m.hasta))}</span>`;
+    return `<span class="muted">Vence ${esc(fechaCorta(m.hasta))}</span>`;
+  }
+  function mCard(m) {
+    const puede = m.vigente && m.saldo > 0;
+    return `<article class="bc mb${puede ? "" : " off"}">
+      <button class="bh" data-mdet="${m.id}" title="Ver detalle"><span class="bnom">${esc(m.nombre || "Sin nombre")}</span><span class="bt">${ult4(m.phone)}</span></button>
+      <div class="mb-saldo"><b class="num">${m.saldo}</b><span>de ${m.combos} combos · ${esc(m.plan_nombre)}</span></div>
+      ${puntos(m.saldo, m.combos).replace('class="cl-dots"', 'class="cl-dots mb-dots"')}
+      <div class="mb-info">${mEstado(m)}${m.hoy ? `<span class="tag ok">Hoy usó ${m.hoy}</span>` : ""}</div>
+      <div class="bf">${puede ? `<button class="btn solid big" data-musar="${m.id}:1">Usar 1</button>${m.saldo >= 2 ? `<button class="btn big" data-musar="${m.id}:2">Usar 2</button>` : ""}` : `<span class="muted">${m.vencida ? "Ya no se puede usar" : m.por_empezar ? "Todavía no arrancó" : "Sin saldo"}</span>`}</div>
+    </article>`;
+  }
+  function vMembresias() {
+    const v = $("#view");
+    if (!M.cargado) { v.innerHTML = `<div class="wrap hoy"><p class="muted">Cargando membresías…</p></div>`; loadMembresias().then(() => { if (S.view === "membresias") vMembresias(); }); return; }
+    if (M.falta080) { v.innerHTML = `<div class="wrap hoy"><h1 class="h1">Membresías</h1><p>Para usar las membresías falta correr <b>supabase/migrations/080_membresias.sql</b> en el SQL Editor de Supabase.</p></div>`; return; }
+    const q = M.q.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), qd = telDig(M.q);
+    const lista = M.miembros.filter((m) => !q || String(m.nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(q) || (qd.length >= 3 && String(m.phone).includes(qd)));
+    const orden = (m) => (m.vigente ? 0 : m.por_empezar ? 1 : 2);
+    lista.sort((a, b) => orden(a) - orden(b) || String(a.nombre || "").localeCompare(String(b.nombre || "")));
+    const cupo = Number((M.cfg || {}).cupo) || 0, hoyUsos = M.miembros.reduce((a, m) => a + (m.hoy || 0), 0);
+    v.innerHTML = `<div class="wrap hoy mbs">
+      <div class="mbs-top"><h1 class="h1">Membresías</h1><span class="sp"></span><button class="btn sm" data-mcfg>Planes y cupo</button><button class="btn solid" data-mnew ${M.cfg && M.cfg.activo === false ? "disabled" : ""}>＋ Nueva membresía</button></div>
+      <div class="kp"><div><span>Miembros</span><b class="num">${M.ocupados}${cupo ? `<small> / ${cupo}</small>` : ""}</b><small>${cupo ? (M.ocupados >= cupo ? "cupo completo" : `${cupo - M.ocupados} lugares libres`) : "sin cupo"}</small></div>
+        <div><span>Combos usados hoy</span><b class="num">${hoyUsos}</b></div>
+        ${planesM().map((p) => `<div><span>${esc(p.nombre)}</span><b class="num">${money(p.precio)}</b><small>${p.combos} combos · ${p.dias} días</small></div>`).join("")}</div>
+      ${M.error ? `<p class="err">${esc(M.error)}</p>` : ""}
+      ${M.cfg && M.cfg.activo === false ? `<p class="muted">Las membresías están apagadas en “Planes y cupo”: no se pueden dar de alta nuevas.</p>` : ""}
+      <input class="inp mbs-q" id="mQ" type="search" placeholder="Buscar por nombre o celular" value="${esc(M.q)}" autocomplete="off">
+      <div class="mbs-grid">${lista.map(mCard).join("") || `<p class="muted">${M.miembros.length ? "No encontré a nadie con eso." : "Todavía no hay miembros. Tocá “＋ Nueva membresía”."}</p>`}</div>
+      <p class="kpinote">El alta entra a la Caja como “Venta en el local”. Cada combo usado queda anotado con quién lo descontó. Un uso cargado por error se deshace desde el detalle del miembro (solo el mismo día).</p>
+    </div>`;
+  }
+  function mRedrawGrid() { const pos = ($("#mQ") || {}).selectionStart; vMembresias(); const i = $("#mQ"); if (i && document.activeElement !== i && pos != null) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (_) {} } }
+  async function mUsar(id, n, b) {
+    if (!needMe()) return;
+    b.disabled = true;
+    try {
+      const m = fail(await sb.rpc("membresia_usar", { p_id: id, p_cantidad: n, p_quien: S.me }));
+      mPone(m); toast(`${m.nombre || "Miembro"}: ${n} combo${n === 1 ? "" : "s"} · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}`);
+    } catch (e) { toast(e.message); }
+    if (S.view === "membresias") vMembresias();
+    if (!$("#sheet").hidden && $("#sheet").dataset.mid === id) mDetalleSheet(id);
+  }
+  function mDetalleSheet(id) {
+    const m = M.miembros.find((x) => x.id === id); if (!m) return;
+    const usos = (m.usos || []).slice(0, 12), link = linkMembresia(m);
+    const waTxt = `Hola ${String(m.nombre || "").split(" ")[0]}! Acá ves tu membresía ${m.plan_nombre} de Setto, con los combos que te quedan: ${link}`;
+    openSheet(`<div class="sh"><h3>${esc(m.nombre || "Miembro")}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <p><b>${esc(m.plan_nombre)}</b> · celular ${ult4(m.phone)} · le ${m.saldo === 1 ? "queda" : "quedan"} <b class="num">${m.saldo}</b> de ${m.combos}<br><span class="muted">Del ${esc(fechaCorta(m.desde))} al ${esc(fechaCorta(m.hasta))}${m.pausas ? " · ya usó la pausa" : ""}</span></p>
+      ${m.vigente && m.saldo > 0 ? `<div class="oadd sz"><button class="btn solid" data-musar="${m.id}:1"><b>Usar 1</b></button><button class="btn" data-musar="${m.id}:2" ${m.saldo < 2 ? "disabled" : ""}><b>Usar 2</b></button></div>` : ""}
+      <div class="og"><span class="eyebrow">Link de su membresía</span>
+        <div class="chips"><button data-mcopy="${esc(link)}">Copiar link</button><a class="btn" href="https://wa.me/${esc(m.phone)}?text=${encodeURIComponent(waTxt)}" target="_blank" rel="noopener">Mandárselo por WhatsApp</a></div>
+        <p class="hintp">Con ese link ve su saldo, el vencimiento y cada combo que usó.</p></div>
+      <div class="og"><span class="eyebrow">Usos</span>${usos.length ? `<ul class="mb-usos">${usos.map((u) => `<li class="${u.deshecho ? "anul" : ""}"><span class="num">${new Date(u.at).toLocaleString("es-AR", { timeZone: TZ, day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}</span><b class="num">${u.cantidad}</b><span>${u.canal === "envio" ? "Envío" : "Mostrador"} · ${esc(u.quien)}${u.deshecho ? " · deshecho" : ""}</span>${!u.deshecho && new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(u.at)) === hoy() ? `<button class="linkbtn" data-mdesh="${u.id}">Deshacer</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted">Todavía no usó ningún combo.</p>`}</div>
+      ${!m.pausas && !m.vencida ? `<div class="og"><span class="eyebrow">Pausa (una por membresía)</span><div class="chips">${[1, 2, 3, 5, 7].map((d) => `<button data-mpausa="${m.id}:${d}">${d} día${d === 1 ? "" : "s"}</button>`).join("")}</div><p class="hintp">Corre el vencimiento esos días (vacaciones, enfermedad).</p></div>` : ""}
+      ${!m.usados ? `<div class="og"><span class="eyebrow">¿Se cargó por error?</span><input class="inp" id="mAnMot" maxlength="140" placeholder="Por qué se anula"><button class="linkbtn" data-manul="${m.id}">Anular membresía y su cobro</button></div>` : ""}`);
+    $("#sheet").dataset.mid = id;
+  }
+  function mAltaSheet() {
+    if (!needMe()) return;
+    const pl = planesM(); if (!pl.length) return toast("No hay planes cargados");
+    MA = { tel: "", nombre: "", plan: pl[0].id, pago: ls.get("setto-local-pago", "efectivo"), card: null, seq: 0, sending: false };
+    drawMAlta(); const i = $("#maTel"); if (i) i.focus();
+  }
+  function drawMAlta() {
+    const p = planesM().find((x) => x.id === MA.plan) || planesM()[0];
+    const cupo = Number((M.cfg || {}).cupo) || 0, renueva = MA.card && MA.card.renueva;
+    openSheet(`<div class="sh"><h3>Nueva membresía</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <label class="f">Celular<input class="inp" id="maTel" type="tel" inputmode="tel" maxlength="20" placeholder="223 347-1277" autocomplete="off" value="${esc(MA.tel)}"></label>
+      <label class="f">Nombre<input class="inp" id="maNom" maxlength="40" placeholder="Nombre y apellido" autocomplete="off" value="${esc(MA.nombre)}"></label>
+      <div id="maInfo" class="cl-h">${MA.card ? esc(MA.card.txt) : ""}</div>
+      <div class="og"><span class="eyebrow">Plan</span><div class="chips">${planesM().map((x) => `<button data-mplan="${esc(x.id)}" aria-pressed="${x.id === p.id}">${esc(x.nombre)} · ${money(x.precio)}</button>`).join("")}</div>
+        <p class="hintp">${p.combos} combos para usar en ${p.dias} días${p.detalle ? ` (${esc(p.detalle)})` : ""}. ${esc((M.cfg || {}).combo || "")}</p></div>
+      <div class="og"><span class="eyebrow">¿Cómo paga?</span><div class="pagos">${PAGOS.map(([k, l]) => `<button data-mpago="${k}" aria-pressed="${k === MA.pago}">${l}</button>`).join("")}</div></div>
+      ${!renueva && cupo && M.ocupados >= cupo ? `<p class="err">Cupo completo (${M.ocupados}/${cupo}). Solo se puede renovar a alguien que ya es miembro.</p>` : ""}
+      <button class="btn solid big wide" data-maltaok ${MA.sending ? "disabled" : ""}>${MA.sending ? "Guardando…" : `Cobrar ${money(p.precio)} y activar`}</button>
+      <p class="hintp">Se cobra como una venta del local (Caja${arcaOn() ? " y factura" : ""}). ${renueva ? "Como ya tiene una vigente, la nueva arranca cuando vence la actual." : "Arranca hoy."}</p>`);
+  }
+  let maT;
+  function mAltaBuscar() {
+    clearTimeout(maT); if (!MA) return; MA.card = null;
+    const box = $("#maInfo"); if (box) box.textContent = "";
+    if (!telOk(MA.tel)) return;
+    const seq = ++MA.seq, tel = MA.tel;
+    maT = setTimeout(async () => {
+      const r = await sb.rpc("local_club_ver", { p_phone: tel });
+      if (!MA || seq !== MA.seq || r.error) return;
+      const act = M.miembros.find((m) => m.phone === r.data.phone && !m.vencida);
+      MA.card = { renueva: !!act, txt: act ? `Ya es miembro: ${act.plan_nombre}, le quedan ${act.saldo} hasta el ${fechaCorta(act.hasta)}.` : r.data.existe ? `Está en el Club como ${r.data.nombre || "sin nombre"}.` : "" };
+      if (!MA.nombre && (r.data.nombre || (act && act.nombre))) { MA.nombre = (act && act.nombre) || r.data.nombre; }
+      const pos = ($("#maTel") || {}).selectionStart; drawMAlta(); const i = $("#maTel"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (_) {} }
+    }, 350);
+  }
+  async function mAltaGuardar() {
+    if (!MA || MA.sending || !needMe()) return;
+    if (!telOk(MA.tel)) { toast("Poné el celular con característica"); const i = $("#maTel"); if (i) i.focus(); return; }
+    if (!MA.nombre.trim()) { toast("Poné el nombre"); const i = $("#maNom"); if (i) i.focus(); return; }
+    MA.sending = true; drawMAlta();
+    try {
+      const r = fail(await sb.rpc("membresia_alta", { p_phone: MA.tel, p_nombre: MA.nombre.trim(), p_plan: MA.plan, p_pago: MA.pago, p_quien: S.me }));
+      ls.set("setto-local-pago", MA.pago);
+      let c = r.comanda; S.comandas = [c, ...S.comandas.filter((x) => x.id !== c.id)];
+      MA = null; await loadMembresias(); closeSheet(); render();
+      toast(`Membresía ${r.membresia.plan_nombre} activa para ${r.membresia.nombre} · cobrada (#${c.numero})`);
+      mDetalleSheet(r.membresia.id);
+      if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
+    } catch (e) { if (MA) { MA.sending = false; drawMAlta(); } toast(e.message); }
+  }
+  function mCfgSheet() {
+    const c = M.cfg || {};
+    openSheet(`<div class="sh"><h3>Planes y cupo</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <label class="tg"><input type="checkbox" id="mcAct" ${c.activo === false ? "" : "checked"}> Se pueden dar de alta membresías nuevas</label>
+      <label class="f">Cupo de miembros (0 = sin cupo)<input class="inp num" id="mcCupo" inputmode="numeric" value="${esc(c.cupo ?? 20)}"></label>
+      <label class="f">Qué incluye el combo<input class="inp" id="mcCombo" maxlength="120" value="${esc(c.combo || "")}"></label>
+      ${planesM().map((p, i) => `<div class="og mc-plan"><span class="eyebrow">Plan ${esc(p.nombre)}</span><div class="mc-row">
+        <label class="f">Nombre<input class="inp" data-mc="${i}:nombre" maxlength="20" value="${esc(p.nombre)}"></label>
+        <label class="f">Precio<input class="inp num" data-mc="${i}:precio" inputmode="numeric" value="${esc(p.precio)}"></label>
+        <label class="f">Combos<input class="inp num" data-mc="${i}:combos" inputmode="numeric" value="${esc(p.combos)}"></label>
+        <label class="f">Días<input class="inp num" data-mc="${i}:dias" inputmode="numeric" value="${esc(p.dias)}"></label></div>
+        <label class="f">Detalle<input class="inp" data-mc="${i}:detalle" maxlength="40" value="${esc(p.detalle || "")}"></label></div>`).join("")}
+      <button class="btn solid big wide" data-mcfgok>Guardar</button>
+      <p class="hintp">Los cambios valen para las altas nuevas. Las membresías ya vendidas mantienen su precio, combos y fechas.</p>`);
+  }
+  async function mCfgGuardar(b) {
+    const planes = planesM().map((p) => Object.assign({}, p));
+    document.querySelectorAll("#sheet [data-mc]").forEach((i) => { const [k, f] = i.dataset.mc.split(":"); planes[+k][f] = ["precio", "combos", "dias"].includes(f) ? parseMoney(i.value) : i.value.trim(); });
+    const value = { activo: $("#mcAct").checked, cupo: parseMoney($("#mcCupo").value) || 0, combo: $("#mcCombo").value.trim(), planes };
+    b.disabled = true;
+    try { M.cfg = fail(await sb.rpc("membresia_config", { p_value: value })); closeSheet(); toast("Planes guardados"); vMembresias(); }
+    catch (e) { b.disabled = false; toast(e.message); }
+  }
+
   /* ---------- hojas ---------- */
   function openSheet(html) { const sh = $("#sheet"); sh.innerHTML = `<div class="grab"></div>${html}`; sh.hidden = false; $("#sheetBg").hidden = false; document.body.classList.add("sheet-on"); }
-  function closeSheet() { N = null; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; K = null; }
+  function closeSheet() { N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; K = null; }
   function whoSheet(first) {
     openSheet(`<div class="sh"><h3>¿Quién atiende?</h3>${first ? "" : '<button class="x" data-close aria-label="Cerrar">✕</button>'}</div>
       <p class="muted">Queda guardado en este dispositivo (es el mismo de la Caja). Las comandas y los cobros figuran a tu nombre.</p>
@@ -879,6 +1030,9 @@
     else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, Math.max(0, subtotal() - codMonto())); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml(); }
     else if (t.dataset && t.dataset.kname != null && K) { const c = K.cats[+t.dataset.kname]; if (c) c.nombre = t.value; }
     else if (t.id === "nTel") clubNuevoBuscar();
+    else if (t.id === "mQ") { M.q = t.value; mRedrawGrid(); }
+    else if (t.id === "maTel" && MA) { const antes = telDig(MA.tel); MA.tel = t.value; if (telDig(MA.tel) !== antes) mAltaBuscar(); }
+    else if (t.id === "maNom" && MA) MA.nombre = t.value;
     else if (t.id === "oNota" && O) O.nota = t.value;
     else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); }
     else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
@@ -965,6 +1119,26 @@
         b.disabled = true; if (await guardarCats({ cats: CATS_BASE.map(([id, nombre]) => ({ id, nombre })), asign: {} }, "Categorías de siempre")) { S.lcats = null; K = null; closeSheet(); return vTickear(); } b.disabled = false; return;
       }
     }
+    /* membresías */
+    if (d.mnew !== undefined) return mAltaSheet();
+    if (d.mplan && MA) { MA.plan = d.mplan; return drawMAlta(); }
+    if (d.mpago && MA) { MA.pago = d.mpago; return drawMAlta(); }
+    if (d.maltaok !== undefined) return mAltaGuardar();
+    if (d.musar) { const [id, n] = d.musar.split(":"); return mUsar(id, +n, b); }
+    if (d.mdet) return mDetalleSheet(d.mdet);
+    if (d.mcopy) { try { await navigator.clipboard.writeText(d.mcopy); toast("Link copiado"); } catch (_) { toast(d.mcopy); } return; }
+    if (d.mdesh) { if (!needMe()) return; b.disabled = true; try { const m = fail(await sb.rpc("membresia_deshacer", { p_uso: d.mdesh, p_quien: S.me })); mPone(m); toast(`Deshecho · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}`); mDetalleSheet(m.id); } catch (err) { b.disabled = false; toast(err.message); } return; }
+    if (d.mpausa) { const [id, n] = d.mpausa.split(":"); if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = `¿Pausar ${n}? Tocá de nuevo`; return; } b.disabled = true; try { const m = fail(await sb.rpc("membresia_pausar", { p_id: id, p_dias: +n })); await loadMembresias(); toast(`Pausada ${n} día${+n === 1 ? "" : "s"} · ahora vence ${fechaCorta(m.hasta)}`); mDetalleSheet(id); } catch (err) { b.disabled = false; toast(err.message); } return; }
+    if (d.manul) {
+      if (!needMe()) return; const mot = ($("#mAnMot") || {}).value || ""; if (!mot.trim()) { toast("Contá por qué se anula"); const i = $("#mAnMot"); if (i) i.focus(); return; }
+      if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Se anula la membresía y su cobro en la Caja. ¿Seguro?"; return; }
+      b.disabled = true;
+      try { const r = fail(await sb.rpc("membresia_anular", { p_id: d.manul, p_motivo: mot.trim(), p_quien: S.me })); if (r.comanda) S.comandas = S.comandas.map((x) => (x.id === r.comanda.id ? r.comanda : x)); M.miembros = M.miembros.filter((x) => x.id !== d.manul); closeSheet(); await loadMembresias(); render(); toast("Membresía anulada"); if (r.comanda && arcaOn() && r.comanda.nc_estado === "pendiente") emitirFactura(r.comanda); }
+      catch (err) { b.disabled = false; toast(err.message); }
+      return;
+    }
+    if (d.mcfg !== undefined) return mCfgSheet();
+    if (d.mcfgok !== undefined) return mCfgGuardar(b);
     /* sumar a alguien al Club a mano */
     if (d.clubnew !== undefined) return clubNuevoSheet();
     if (d.clubok !== undefined) return clubNuevoGuardar(b);
