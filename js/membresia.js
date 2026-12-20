@@ -83,10 +83,10 @@
   }
   function pedirHtml() {
     const dias = M.dias || [];
-    if (!dias.length) return `<div class="mm-box"><b>Usá una ficha para pedir</b><span>No hay horarios disponibles por ahora${M.envios && M.envios.desde ? ` (los envíos son de ${esc(M.envios.desde)} a ${esc(M.envios.hasta)})` : ""}. Podés usar tu combo en el local.</span></div>`;
+    if (!dias.length) return `<div class="mm-box"><b>Usá un combo para pedir</b><span>No hay horarios disponibles por ahora${M.envios && M.envios.desde ? ` (los envíos son de ${esc(M.envios.desde)} a ${esc(M.envios.hasta)})` : ""}. Podés usar tu combo en el local.</span></div>`;
     const abiertas = horasDelDia().filter((f) => f.abierta); // solo turnos que todavía no pasaron
     const listo = P.dia && P.hora && P.bebida && P.cant <= M.saldo;
-    return `<div class="mm-card mm-ped"><h2>Usá una ficha para pedir</h2>
+    return `<div class="mm-card mm-ped"><h2>Usá un combo para pedir</h2>
       <p class="mm-dir">Un pedido aparte de tu habitual, para el día y horario que quieras. Te lo llevamos a <b>${esc(M.direccion)}</b>.</p>
       <div class="mm-g"><span class="eyebrow">Día</span><div class="mm-chips">${hoyChip()}${dias.map((d) => `<button data-dia="${d.dia}" aria-pressed="${d.dia === P.dia}">${esc(diaCorto(d.dia))}</button>`).join("")}</div></div>
       <label class="mm-f mm-hora"><span class="eyebrow">Horario</span>${abiertas.length ? `<select id="mmHora">${abiertas.map((f) => { const ok = f.libre >= P.cant; return `<option value="${f.hora}" ${f.hora === P.hora ? "selected" : ""} ${ok ? "" : "disabled"}>${f.hora} a ${masQuince(f.hora)}${ok ? "" : " · lleno"}${f.hora === M.horario ? " · tu horario" : ""}</option>`; }).join("")}</select>` : `<p class="muted">No quedan horarios para este día.</p>`}</label>
