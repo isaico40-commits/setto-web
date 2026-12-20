@@ -408,7 +408,7 @@
     S.comandas = S.comandas.map((x) => (x.id === r.data.comanda.id ? r.data.comanda : x));
     return r.data;
   }
-  // WhatsApp del sello y la reseña (migración 083): qué pasó con esta comanda
+  // WhatsApp del sello y la reseña (migración 084): qué pasó con esta comanda
   const WA_TXT = { sello: "WhatsApp del sello enviado", resena: "le pedimos la reseña por WhatsApp", "sin respuesta": "no respondió el WhatsApp", "sin permiso": "sin permiso de WhatsApp", fallo: "el WhatsApp no salió" };
   const waTxt = (c) => (c.wa_estado && WA_TXT[c.wa_estado] ? ` · ${WA_TXT[c.wa_estado]}` : "");
   function premioSheet(k) {

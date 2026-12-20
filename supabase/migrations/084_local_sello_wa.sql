@@ -1,4 +1,4 @@
--- 083 · Local: aviso de WhatsApp al sumar un sello en el mostrador + pedido de reseña de esa comanda.
+-- 084 · Local: aviso de WhatsApp al sumar un sello en el mostrador + pedido de reseña de esa comanda.
 --   1) Cuando una comanda del Local suma su sello (celular anotado a mano, cobrada; trigger comandas_club de la 065) y el
 --      cliente dio permiso de WhatsApp, se le manda la plantilla de UTILIDAD settings.club_wa.plantilla (sello_local_v1):
 --      "Sumamos 1 sello… Ya llevás 3 de 8 sellos." con el botón de respuesta rápida "Ver mi tarjeta".

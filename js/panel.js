@@ -2025,7 +2025,7 @@
     if (cur.k === "maquinita") margenMaq(form);
     if (cur.k === "club") selloTpl("ver");
   }
-  // plantilla de utilidad del aviso de sello del Local (083): estado en Meta y botón para crearla tal cual la espera el código
+  // plantilla de utilidad del aviso de sello del Local (084): estado en Meta y botón para crearla tal cual la espera el código
   async function selloTpl(accion) {
     const el = $("#selloTpl"); if (!el) return;
     const nombre = (P.settings.club_wa || {}).plantilla || "sello_local_v1";

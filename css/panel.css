@@ -540,7 +540,7 @@ div.citem.toprow:hover{border-color:color-mix(in srgb,var(--turquesa) 25%,transp
 .pb-x{font-style:normal;font-size:.8rem;font-weight:700;color:#a1352b}
 .pb-warn{font-size:.8rem}
 .pcard.flash{outline:3px solid var(--turquesa);outline-offset:2px;transition:outline-color .3s}
-/* Setto Club → WhatsApp en el local (083) */
+/* Setto Club → WhatsApp en el local (084) */
 .pcard > b.subt{display:block;margin-top:10px;padding-top:14px;border-top:var(--line);font-size:.95rem}
 .selloTpl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:720px}
 .selloTpl .err{color:#b3261e}

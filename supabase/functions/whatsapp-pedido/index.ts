@@ -1,7 +1,7 @@
 // Edge Function · whatsapp-pedido (la llama el trigger orders_wa de la migración 036, con la clave de Vault)
 // Cuando el pedido cambia de etapa, se entrega, se cancela o falta algo, le avisa al cliente por WhatsApp.
 // También la llama el trigger giftcards_wa (migración 039) con { giftcard_id }: le manda al comprador el link de la gift card.
-// También la llama la migración 083 con { comanda_id, tipo: "sello" | "resena" }: sello sumado en el Local y pedido de reseña.
+// También la llama la migración 084 con { comanda_id, tipo: "sello" | "resena" }: sello sumado en el Local y pedido de reseña.
 // Secretos: META_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, SITE_URL.
 import { hookValido, json } from "../_shared/supa.ts";
 import { avisarPedido, avisarGift, avisarComanda } from "../_shared/avisos.ts";

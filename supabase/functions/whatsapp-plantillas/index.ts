@@ -1,7 +1,7 @@
 // Edge Function · whatsapp-plantillas (la llama el panel con la sesión del equipo, desde Campañas)
 //   { accion: "listar" }            → plantillas de la cuenta de WhatsApp con su estado (APPROVED, PENDING, REJECTED…)
 //   { accion: "crear", plantilla }  → la valida y la manda a Meta para aprobar (categoría marketing, siempre con "No quiero más novedades")
-//   { accion: "crear_sello" }       → crea la plantilla de UTILIDAD del sello del Local (settings.club_wa.plantilla, migración 083)
+//   { accion: "crear_sello" }       → crea la plantilla de UTILIDAD del sello del Local (settings.club_wa.plantilla, migración 084)
 //   { accion: "gasto", atras? }     → lo que cobró Meta en el mes (0 = este, 1 = el anterior), por categoría y por día
 // No edita ni borra: en Meta un nombre borrado no se puede volver a usar, así que para cambiar una se hace otra.
 // Secretos: META_ACCESS_TOKEN, SITE_URL (para el botón a la web). WA_WABA_ID es opcional (por defecto la cuenta de Setto).

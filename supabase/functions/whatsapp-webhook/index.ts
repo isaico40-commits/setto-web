@@ -6,7 +6,7 @@
 //     Lo busca por el link de seguimiento: si tipeó mal su número en la web, guarda en orders.wa_phone el número real.
 //   - Botón de respuesta rápida de una campaña (ej. "Confirmo asistencia", migración 076): guarda el toque con el campaign_id
 //     y, si la campaña tiene respuesta_auto, le contesta una sola vez (gratis: va dentro de las 24 h).
-//   - Botón "Ver mi tarjeta" del aviso del sello del Local (migración 083): le contesta con sus sellos y el link a la tarjeta.
+//   - Botón "Ver mi tarjeta" del aviso del sello del Local (migración 084): le contesta con sus sellos y el link a la tarjeta.
 //     El toque (como cualquier respuesta) queda en message_logs y abre la ventana para el pedido de reseña de esa comanda.
 //   - "BAJA" (o "stop", "no quiero recibir…", o los botones "No quiero más novedades" / "No quiero más avisos" de las plantillas) revoca el permiso de WhatsApp y saca de los avisos de drops; "ALTA" lo vuelve a dar. Responde confirmando.
 import { env, sb, VERSION } from "../_shared/supa.ts";
@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     if (errAd && m.anuncio) await sb.from("message_logs").insert(fila); // sin la migración 050 igual se guarda el mensaje
     if (camp?.respuesta_auto && !yaToco) { await responder(m.wa, camp.respuesta_auto); continue; }
     if (camp) continue; // un botón de campaña no es un pedido
-    if (m.boton && m.contexto && !i) { // "Ver mi tarjeta" del aviso de sello del Local (083)
+    if (m.boton && m.contexto && !i) { // "Ver mi tarjeta" del aviso de sello del Local (084)
       const { data: cm } = await sb.from("comandas").select("id,phone").eq("wa_sello_wamid", m.contexto).maybeSingle();
       if (cm) {
         const [{ data: cu }, { data: cl }] = await Promise.all([

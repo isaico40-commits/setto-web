@@ -73,7 +73,7 @@ export async function avisarGift(giftcard_id: string) {
   return { ok: true, wamid };
 }
 
-// Local (migración 083): la comanda sumó su sello → plantilla de utilidad "Sumamos 1 sello… Ya llevás N de M" con "Ver mi tarjeta".
+// Local (migración 084): la comanda sumó su sello → plantilla de utilidad "Sumamos 1 sello… Ya llevás N de M" con "Ver mi tarjeta".
 // Después, si el cliente tocó el botón o nos escribió (ventana de 24 h abierta), local_resenas_tick pide la reseña: texto libre, gratis.
 async function enviar(body: unknown) {
   const r = await fetch(`https://graph.facebook.com/${VERSION}/${env("WA_PHONE_NUMBER_ID")}/messages`, {

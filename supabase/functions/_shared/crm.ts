@@ -283,7 +283,7 @@ export function resumenGasto(pa: any) {
   };
 }
 
-/* ---------------- Local: sello sumado en el mostrador + reseña de la comanda (migración 083) ---------------- */
+/* ---------------- Local: sello sumado en el mostrador + reseña de la comanda (migración 084) ---------------- */
 // Plantilla de UTILIDAD (no marketing): avisa un sello de una compra que ya pasó. Botón de respuesta rápida "Ver mi tarjeta":
 // al tocarlo se abre la ventana gratis de 24 h, el webhook le contesta con la tarjeta y después sale gratis el pedido de reseña.
 export const BOTON_TARJETA = "Ver mi tarjeta";
