@@ -136,6 +136,7 @@ export const AVISOS: Record<string, string> = {
   aviso_listo: "¡Hola {nombre}! Tu pedido {codigo} de Setto está listo. Ya podés pasar a buscarlo 🙌\n\nSeguí tu pedido acá: {link}",
   aviso_camino: "¡Hola {nombre}! Tu pedido {codigo} de Setto ya salió y va en camino 🛵\n\nSeguí tu pedido acá: {link}",
   pedir_resena: "¡Gracias por tu pedido, {nombre}! 🙌 {sellos}\n\n{sello_resena}\n\nAcá ves cómo armar tu bebida, tus sellos y, si te gustó, podés dejar tu reseña (con foto si querés):\n{link}",
+  pedir_resena_retiro: "¡Gracias por tu pedido, {nombre}! 🙌 {sellos}\n\n{sello_resena}\n\nAcá ves tus sellos del Setto Club, la membresía de café y, si te gustó, podés dejar tu reseña (con foto si querés):\n{link}",
   pedir_cambio: "¡Hola {nombre}! Perdón, nos quedamos sin {faltan} para tu pedido {codigo} 😕\n\nElegí acá con qué lo reemplazamos o si preferís sacarlo (el total se ajusta solo):\n{link}",
   aviso_cancelado: "Hola {nombre}, cancelamos tu pedido {codigo} de Setto. Si tenés alguna duda, respondé este mensaje.",
   // va al final del "Recibido" solo si el pedido es por transferencia y hay alias (Panel → Ajustes → Formas de pago)
@@ -167,7 +168,7 @@ export function rellenar(t: string, vars: Record<string, unknown>) {
 // tipo: recibido | preparando | listo | entregado | cambio | cancelado → texto listo para mandar (o null si no hay aviso)
 export function textoAviso(tipo: string, o: PedidoAviso, mensajes: Record<string, string> | null, sitio: string, transf?: unknown) {
   const key = ({ recibido: "aviso_recibido", preparando: "aviso_preparando", listo: o.modo === "envio" ? "aviso_camino" : "aviso_listo",
-    entregado: "pedir_resena", cambio: "pedir_cambio", cancelado: "aviso_cancelado" } as Record<string, string>)[tipo];
+    entregado: o.modo === "envio" ? "pedir_resena" : "pedir_resena_retiro", cambio: "pedir_cambio", cancelado: "aviso_cancelado" } as Record<string, string>)[tipo];
   if (!key) return null;
   const base = String(sitio || "").replace(/\/$/, ""), q = o.track ? `?seguir=${o.track}` : "";
   const s = Number(o.sellos) || 0;
@@ -175,7 +176,8 @@ export function textoAviso(tipo: string, o: PedidoAviso, mensajes: Record<string
   const propio = String(mensajes?.[key] ?? "").trim();
   const texto = rellenar(propio || AVISOS[key], {
     nombre: String(o.nombre || "").trim().split(/\s+/)[0] || "", codigo: o.code, faltan,
-    link: tipo === "entregado" ? `${base}/listo${q}` : `${base}/${q}`,
+    // entregado: con envío va a /listo (cómo armar la bebida); retiro en el local, a /gracias (sellos, membresía y reseña, sin armado)
+    link: tipo === "entregado" ? `${base}/${o.modo === "envio" ? "listo" : "gracias"}${q}` : `${base}/${q}`,
     sellos: s > 0 ? `Sumaste ${s === 1 ? "1 sello" : s + " sellos"} al Setto Club.` : "",
     sello_resena: tipo === "entregado" && o.sello_resena ? SELLO_RESENA : "",
   });
@@ -306,7 +308,7 @@ export function premioClub(c: ClubCfg) {
 // respuesta al botón "Ver mi tarjeta" (texto libre: nos acaba de escribir)
 export function textoTarjeta(sellos: number, club: ClubCfg, sitio: string, phone: string) {
   const meta = Number(club?.meta) || 8, falta = Math.max(0, meta - sellos);
-  const link = `${String(sitio || "").replace(/\/$/, "")}/?tarjeta=${soloDigitos(phone)}#club`;
+  const link = `${String(sitio || "").replace(/\/$/, "")}/gracias?tarjeta=${soloDigitos(phone)}#club`;
   if (falta === 0) return `¡Completaste tu tarjeta del Setto Club! 🎉 Tenés ${sellos} de ${meta} sellos.\n\nAvisanos en tu próxima compra, en el local o en la web, y te damos ${premioClub(club)}.\n\nTu tarjeta: ${link}`;
   return `Tu tarjeta del Setto Club: ${sellos} de ${meta} sellos 🤍\nTe ${falta === 1 ? "falta 1" : `faltan ${falta}`} para ${premioClub(club)}.\n\nLa podés ver cuando quieras acá: ${link}`;
 }
@@ -319,7 +321,7 @@ export function queCompro(items: { nombre?: string }[]) {
 }
 export const SELLO_RESENA_LOCAL = "Como es tu primera compra, si nos dejás tu reseña con un comentario o una foto, te regalamos 1 sello extra del Setto Club 🎁";
 export function textoResenaLocal(items: { nombre?: string }[], code: string, sitio: string, regalo: boolean) {
-  const link = `${String(sitio || "").replace(/\/$/, "")}/listo?local=${encodeURIComponent(code)}`;
+  const link = `${String(sitio || "").replace(/\/$/, "")}/gracias?local=${encodeURIComponent(code)}`;
   const que = queCompro(items);
   return `¿Qué te ${/ y tu /.test(que) ? "parecieron" : "pareció"} ${que}? 🤍\n\nSi tenés un minuto, contanos acá (con foto si querés):\n${link}${regalo ? `\n\n${SELLO_RESENA_LOCAL}` : ""}`;
 }
