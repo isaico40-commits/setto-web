@@ -871,7 +871,8 @@
   const diasA = (d) => { const [y, m, dd] = String(d).slice(0, 10).split("-").map(Number), [a, b, c] = hoy().split("-").map(Number); return Math.round((Date.UTC(y, m - 1, dd) - Date.UTC(a, b - 1, c)) / 864e5); };
   function porRenovar() {
     const ult = new Map();
-    for (const m of M.miembros) { const u = ult.get(m.phone); if (!u || String(m.hasta) > String(u.hasta)) ult.set(m.phone, m); }
+    const k = (m) => String(m.hasta) + "|" + String(m.created_at || "");
+    for (const m of M.miembros) { const u = ult.get(m.phone); if (!u || k(m) > k(u)) ult.set(m.phone, m); }
     const out = [];
     for (const m of ult.values()) {
       if (m.por_empezar) continue; // ya renovó: la próxima está cargada
@@ -963,7 +964,7 @@
   }
   function mCard(m) {
     const puede = m.vigente && m.saldo > 0;
-    return `<article class="bc mb${puede ? "" : " off"}">
+    return `<article class="bc mb${puede ? "" : " mb-off"}">
       <button class="bh" data-mdet="${m.id}" title="Ver detalle"><span class="bnom">${esc(m.nombre || "Sin nombre")}</span><span class="bt">${ult4(m.phone)}</span></button>
       <div class="mb-saldo"><b class="num">${m.saldo}</b><span>de ${m.combos} combos · ${esc(m.plan_nombre)}</span></div>
       ${puntos(m.saldo, m.combos).replace('class="cl-dots"', 'class="cl-dots mb-dots"')}
@@ -976,7 +977,9 @@
     if (!M.cargado) { v.innerHTML = `<div class="wrap hoy"><p class="muted">Cargando membresías…</p></div>`; loadMembresias().then(() => { if (S.view === "membresias") vMembresias(); }); return; }
     if (M.falta080) { v.innerHTML = `<div class="wrap hoy"><h1 class="h1">Membresías</h1><p>Para usar las membresías falta correr <b>supabase/migrations/080_membresias.sql</b> en el SQL Editor de Supabase.</p></div>`; return; }
     const q = M.q.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), qd = telDig(M.q);
-    const lista = M.miembros.filter((m) => !q || String(m.nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(q) || (qd.length >= 3 && String(m.phone).includes(qd)));
+    // una membresía sin combos que ya tiene su renovación cargada no se muestra (queda la nueva)
+    const renovada = (m) => !m.vigente || m.saldo > 0 ? false : M.miembros.some((x) => x.phone === m.phone && x.id !== m.id && String(x.created_at || "") > String(m.created_at || ""));
+    const lista = M.miembros.filter((m) => !renovada(m)).filter((m) => !q || String(m.nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(q) || (qd.length >= 3 && String(m.phone).includes(qd)));
     const orden = (m) => (m.vigente ? 0 : m.por_empezar ? 1 : 2);
     lista.sort((a, b) => orden(a) - orden(b) || String(a.nombre || "").localeCompare(String(b.nombre || "")));
     const cupo = Number((M.cfg || {}).cupo) || 0, hoyUsos = M.miembros.reduce((a, m) => a + (m.hoy || 0), 0);
@@ -1001,7 +1004,7 @@
     try {
       const m = fail(await sb.rpc("membresia_usar", { p_id: id, p_cantidad: n, p_quien: S.me }));
       mPone(m); renBadge();
-      const ofrecer = m.saldo <= 2 && !M.miembros.some((x) => x.phone === m.phone && x.por_empezar);
+      const ofrecer = m.saldo <= 2 && !M.miembros.some((x) => x.phone === m.phone && x.id !== m.id && String(x.hasta) > String(m.hasta));
       toast(`${m.nombre || "Miembro"}: ${n} combo${n === 1 ? "" : "s"} · le ${m.saldo === 1 ? "queda" : "quedan"} ${m.saldo}${ofrecer ? " · ofrecele renovar" : ""}`, ofrecer ? 6000 : 2600);
     } catch (e) { toast(e.message); }
     if (S.view === "membresias") vMembresias();
