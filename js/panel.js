@@ -1707,6 +1707,8 @@
         : c === "set" || c === "dirty" || (c === "especial" && F !== "mochi") ? `<div class="row3">${inp("precio_12", "Precio 12 oz", "number", money3)}${inp("precio_16", "Precio 16 oz", "number", money3)}${inp("orden", "Orden", "number")}</div>`
         : `<div class="row2">${inp("precio", c === "especial" ? "Precio (0 = a confirmar)" : "Precio por unidad", "number", money3)}${inp("orden", "Orden", "number")}</div>`}
       ${c === "set" ? setCalc(p) : c === "promo" ? promoCalc(p) : c === "especial" && !espBase(p) ? espCalc(p) : ""}
+      ${c === "mochi" ? `<label>Preventa: se entrega desde (opcional)<input data-f="_preventa" type="date" value="${esc(p._preventa ?? ((P.settings.preventa || {})[p.id] || ""))}"></label>
+        <span class="hintp">Hasta ese día la web lo deja pedir aunque no haya stock y en el pedido solo ofrece horarios desde esa fecha. Ese día vuelve a ser un mochi normal. Vacío = sin preventa.</span>` : ""}
       <div class="checks">${chk("activo", "Visible en la web")}${chk("agotado", "Agotado")}${c === "mochi" ? chk("rotativo", "Rotativo") : ""}${c === "especial" ? chk("esmerilado", "Esmerilado (tapa la foto)") : ""}</div>
       <div class="savebar"><button class="linkbtn warn" data-delp>${P.cancelArm === "del-" + p.id ? "¿Seguro? Tocá de nuevo" : "Eliminar"}</button>
         <span>${dirty ? `<button class="linkbtn" data-undo>Descartar</button> ` : ""}<button class="btn solid" data-savep>Guardar</button></span></div>
@@ -2439,10 +2441,15 @@
           cartaTams(d).forEach(([, f, a, pr]) => { if (d._promo) { d[a] = parseInt(d[f], 10) || 0; d[f] = parseInt(d[pr], 10) || 0; } else if (a in d) d[a] = null; delete d[pr]; });
         }
         delete d._promo;
+        const pvNuevo = "_preventa" in d ? String(d._preventa || "") : null; delete d._preventa;
         if (d.categoria === "promo" && !((parseInt(d.promo_cant, 10) || 0) >= 2 && parseInt(d.promo_cant, 10) <= 20)) return toast("Los mochis de la promo van de 2 a 20");
         ["precio", "precio_12", "precio_16", "orden", "promo_cant"].forEach((k) => { if (d[k] !== null && d[k] !== undefined && d[k] !== "") d[k] = parseInt(d[k], 10) || 0; });
         b.disabled = true;
-        try { await API.saveProduct(d); delete P.drafts[id]; await loadBase(); toast("Guardado"); redrawCard(id); }
+        try {
+          await API.saveProduct(d);
+          if (pvNuevo !== null) { const pv = { ...(P.settings.preventa || {}) }; if (pvNuevo) pv[d.id] = pvNuevo; else delete pv[d.id]; await API.saveSetting("preventa", pv); }
+          delete P.drafts[id]; await loadBase(); toast("Guardado"); redrawCard(id);
+        }
         catch (err) { toast(err.message); b.disabled = false; }
       }
       if (b.dataset.undo !== undefined) {
