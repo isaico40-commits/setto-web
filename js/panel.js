@@ -1801,7 +1801,7 @@
           <span class="hintp">El premio se entrega en el mismo pedido que completa la tarjeta.</span>
           <b class="subt">WhatsApp en el local</b>
           <div class="checks"><label><input type="checkbox" name="wa_on" ${(S.club_wa || {}).activo === true ? "checked" : ""}> Avisar por WhatsApp el sello sumado en el local y, si responde, pedirle la reseña de esa compra</label></div>
-          <label>Pedir la reseña a los (minutos después del sello)<input class="inp" name="wa_demora" type="number" min="15" max="600" step="15" value="${(S.club_wa || {}).demora_min || 90}"></label>
+          <label>Pedir la reseña a los (minutos después del sello)<input class="inp" name="wa_demora" type="number" min="15" max="600" step="15" value="${(S.club_wa || {}).demora_min || 45}"></label>
           <span class="hintp">Solo a quien dejó el celular y dijo que quiere recibir WhatsApp. El aviso del sello es la plantilla de utilidad <b>${esc((S.club_wa || {}).plantilla || "sello_local_v1")}</b> con el botón “Ver mi tarjeta” (se paga como utilidad). Si toca el botón o contesta, la reseña sale gratis entre las 9 y las 22 h. Si no toca nada, no se le manda nada más.</span>
           <div class="selloTpl" id="selloTpl"><span class="hintp">Estado de la plantilla: <button type="button" class="linkbtn" data-sellotpl="ver">consultar</button></span></div>
           <button class="btn solid">Guardar</button></form>
@@ -2066,7 +2066,7 @@
       }
       if (k === "club") await API.saveSetting("club", { activo: !!f.activo, meta: Math.max(2, Math.min(20, +f.meta || 8)), sellos_por_pedido: 1, premio: (f.premio || "").trim(), minimo: Math.max(0, +f.minimo || 0),
         premio_set: !!f.pset, premio_descuento: Math.max(0, Math.min(100, +f.pdesc || 0)), premio_tope: Math.max(0, +f.ptope || 0), regalo: !!f.regalo, sello_resena: !!f.sres });
-      if (k === "club" && "wa_demora" in f) await API.saveSetting("club_wa", { plantilla: "sello_local_v1", idioma: "es_AR", ...(P.settings.club_wa || {}), activo: !!f.wa_on, demora_min: Math.max(15, Math.min(600, Math.round(+f.wa_demora || 90))) });
+      if (k === "club" && "wa_demora" in f) await API.saveSetting("club_wa", { plantilla: "sello_local_v1", idioma: "es_AR", ...(P.settings.club_wa || {}), activo: !!f.wa_on, demora_min: Math.max(15, Math.min(600, Math.round(+f.wa_demora || 45))) });
       if (k === "maquinita") {
         const premios = MQ_PREM.map(([id, , , , tipo]) => { const tp = MQ_TIPO.some(([k]) => k === f["pk_" + id]) ? f["pk_" + id] : tipo;
           return { id, activo: !!f["pa_" + id], titulo: (f["pt_" + id] || "").trim(), chance: Math.max(0, Math.min(100, +String(f["pc_" + id] || "0").replace(",", ".") || 0)), tipo: tp, valor: tp === "mochi" ? 0 : Math.max(0, Math.round(+f["pv_" + id] || 0)) }; });

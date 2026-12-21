@@ -3,7 +3,7 @@
 --      cliente dio permiso de WhatsApp, se le manda la plantilla de UTILIDAD settings.club_wa.plantilla (sello_local_v1):
 --      "Sumamos 1 sello… Ya llevás 3 de 8 sellos." con el botón de respuesta rápida "Ver mi tarjeta".
 --   2) Si toca el botón (o contesta cualquier cosa), se abre la ventana gratis de 24 h. El webhook le responde con su tarjeta.
---   3) settings.club_wa.demora_min después del sello (90 por defecto), si en ese rato nos escribió y todavía no reseñó,
+--   3) settings.club_wa.demora_min después del sello (45 por defecto), si en ese rato nos escribió y todavía no reseñó,
 --      le llega GRATIS (texto libre, dentro de las 24 h) "¿Qué te pareció…?" con el link a la reseña de ESA comanda
 --      (/listo?local=<resena_code>, el mismo del QR del ticket, migración 066). Si no tocó nada, no se manda nada.
 --   - Solo entre las 9 y las 22 h (Argentina): si la demora cae de noche, sale a la mañana siguiente si la ventana sigue abierta.
@@ -19,7 +19,7 @@ create index if not exists comandas_wa_sello_idx on public.comandas (wa_sello_at
 create index if not exists comandas_wa_wamid_idx on public.comandas (wa_sello_wamid) where wa_sello_wamid is not null;
 
 insert into public.settings (key, value)
-values ('club_wa', '{"activo": false, "plantilla": "sello_local_v1", "idioma": "es_AR", "demora_min": 90}'::jsonb)
+values ('club_wa', '{"activo": false, "plantilla": "sello_local_v1", "idioma": "es_AR", "demora_min": 45}'::jsonb)
 on conflict (key) do nothing;
 
 -- llamar a la Edge Function whatsapp-pedido (mismas claves de Vault que 036). Nunca frena nada.
@@ -83,7 +83,7 @@ create or replace function public.local_resenas_tick() returns int
 language plpgsql security definer set search_path = public as $$
 declare
   v_cfg  jsonb := coalesce((select value from settings where key = 'club_wa'), '{}'::jsonb);
-  v_dem  int := greatest(15, least(600, coalesce((v_cfg->>'demora_min')::int, 90)));
+  v_dem  int := greatest(15, least(600, coalesce((v_cfg->>'demora_min')::int, 45)));
   v_hora int := extract(hour from now() at time zone 'America/Argentina/Buenos_Aires');
   c record; n int := 0;
 begin
