@@ -375,7 +375,7 @@
     if (!k.activo) return `<p class="cl-h">El Club está apagado en Ajustes: esta compra no suma sellos.</p>`;
     const meta = k.meta || 8, completa = k.sellos >= meta;
     const suma = total() >= (k.minimo || 0);
-    const wa = k.whatsapp ? `<span class="cl-ok">Recibe novedades por WhatsApp ✓</span>` : `<label class="tg sm"><input type="checkbox" id="tkWa" ${S.wa ? "checked" : ""}> Me dijo que quiere novedades por WhatsApp</label>`;
+    const wa = k.whatsapp ? `<span class="cl-ok">Recibe novedades por WhatsApp ✓</span>` : `<label class="tg sm"><input type="checkbox" id="tkWa" ${S.wa ? "checked" : ""}> Quiere recibir por WhatsApp sus sellos y novedades</label>`;
     return `<div class="cl-card${completa ? " full" : ""}">
         <div class="cl-top"><b>${k.existe ? esc(k.nombre || "Cliente del Club") : "Nuevo en el Club"}</b><span class="num">${k.sellos}/${meta}</span></div>
         ${puntos(Math.min(k.sellos, meta), meta)}
@@ -408,6 +408,9 @@
     S.comandas = S.comandas.map((x) => (x.id === r.data.comanda.id ? r.data.comanda : x));
     return r.data;
   }
+  // WhatsApp del sello y la reseña (migración 084): qué pasó con esta comanda
+  const WA_TXT = { sello: "WhatsApp del sello enviado", resena: "le pedimos la reseña por WhatsApp", "sin respuesta": "no respondió el WhatsApp", "sin permiso": "sin permiso de WhatsApp", fallo: "el WhatsApp no salió" };
+  const waTxt = (c) => (c.wa_estado && WA_TXT[c.wa_estado] ? ` · ${WA_TXT[c.wa_estado]}` : "");
   function premioSheet(k) {
     openSheet(`<div class="sh"><h3>¡Completó la tarjeta!</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
       <p>${esc(k.nombre || "El cliente")} (${ult4(k.phone)}) tiene <b class="num">${k.sellos}/${k.meta}</b> sellos.${k.premio ? ` Premio: <b>${esc(k.premio)}</b>.` : ""}</p>
@@ -708,7 +711,7 @@
     await loadComandas().catch(() => {}); render();
   }
   function clubComandaHtml(c) {
-    if (c.phone) return `<p class="cl-line">Setto Club · <b class="num">${ult4(c.phone)}</b> · ${c.sellos ? `sumó ${c.sellos} sello${c.sellos === 1 ? "" : "s"}` : c.estado === "anulada" ? "sin sellos (anulada)" : c.pagado ? "no sumó sello (compra mínima o Club apagado)" : "suma el sello al cobrar"}</p>`;
+    if (c.phone) return `<p class="cl-line">Setto Club · <b class="num">${ult4(c.phone)}</b> · ${c.sellos ? `sumó ${c.sellos} sello${c.sellos === 1 ? "" : "s"}` : c.estado === "anulada" ? "sin sellos (anulada)" : c.pagado ? "no sumó sello (compra mínima o Club apagado)" : "suma el sello al cobrar"}${waTxt(c)}</p>`;
     if (c.estado === "anulada") return "";
     if (S.falta065) return falta065Html;
     return `<div class="og cl-add"><span class="eyebrow">Setto Club</span><div class="cl-row"><input class="inp" id="cTel" type="tel" inputmode="tel" placeholder="Celular del cliente" maxlength="20" autocomplete="off"><button class="btn sm solid" data-clubc="${c.id}">Sumar</button></div>

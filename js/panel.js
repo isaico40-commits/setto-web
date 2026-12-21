@@ -1799,6 +1799,11 @@
           <div class="checks"><label><input type="checkbox" name="regalo" ${club.regalo !== false && club.regalo !== "" ? "checked" : ""}> Avisar que cada pedido trae un regalo (en el Club y en el carrito)</label></div>
           <div class="checks"><label><input type="checkbox" name="sres" ${club.sello_resena !== false ? "checked" : ""}> Regalar 1 sello por la reseña de la primera compra (con comentario o foto, una vez por celular)</label></div>
           <span class="hintp">El premio se entrega en el mismo pedido que completa la tarjeta.</span>
+          <b class="subt">WhatsApp en el local</b>
+          <div class="checks"><label><input type="checkbox" name="wa_on" ${(S.club_wa || {}).activo === true ? "checked" : ""}> Avisar por WhatsApp el sello sumado en el local y, si responde, pedirle la reseña de esa compra</label></div>
+          <label>Pedir la reseña a los (minutos después del sello)<input class="inp" name="wa_demora" type="number" min="15" max="600" step="15" value="${(S.club_wa || {}).demora_min || 45}"></label>
+          <span class="hintp">Solo a quien dejó el celular y dijo que quiere recibir WhatsApp. El aviso del sello es la plantilla de utilidad <b>${esc((S.club_wa || {}).plantilla || "sello_local_v1")}</b> con el botón “Ver mi tarjeta” (se paga como utilidad). Si toca el botón o contesta, la reseña sale gratis entre las 9 y las 22 h. Si no toca nada, no se le manda nada más.</span>
+          <div class="selloTpl" id="selloTpl"><span class="hintp">Estado de la plantilla: <button type="button" class="linkbtn" data-sellotpl="ver">consultar</button></span></div>
           <button class="btn solid">Guardar</button></form>
         <form class="pcard" data-set="personalizacion"><b>Personalización de bebidas</b>
           <div class="checks"><label><input type="checkbox" name="activo" ${(S.personalizacion || {}).activo !== false ? "checked" : ""}> Dejar personalizar dirty y sets</label></div>
@@ -1968,7 +1973,7 @@
     { k: "personalizacion", g: "Pedidos", t: "Personalizar bebidas", d: "Leches con recargo y lo que se puede sacar.", s: (S) => ((S.personalizacion || {}).activo !== false ? `Activo · ${((S.personalizacion || {}).leches || []).length} leches` : "Apagado") },
     { k: "stock_web", g: "Pedidos", t: "Stock en la web", d: "Cuántos mochis se ven disponibles y si se frena al llegar a 0.", s: (S) => ((S.stock_web || {}).activo !== false ? ((S.stock_web || {}).bloquear !== false ? "Visible · frena en 0" : "Visible · no frena") : "Oculto") },
     { k: "mensajes", g: "Pedidos", t: "Mensajes de WhatsApp", d: "Los textos que se arman solos para el cliente y para ustedes.", s: (S) => { const n = Object.keys(S.mensajes || {}).length; return n ? `${n} cambiados` : "Los originales"; } },
-    { k: "club", g: "Clientes", t: "Setto Club", d: "Sellos, premio, pedido mínimo y regalo de cada pedido.", s: (S) => ((S.club || {}).activo !== false ? `${(S.club || {}).meta || 8} sellos` : "Apagado") },
+    { k: "club", g: "Clientes", t: "Setto Club", d: "Sellos, premio, pedido mínimo, regalo de cada pedido y WhatsApp del local.", s: (S) => ((S.club || {}).activo !== false ? `${(S.club || {}).meta || 8} sellos` : "Apagado") },
     { k: "giftcards", g: "Clientes", t: "Gift cards", d: "Montos y diseños de las tarjetas de regalo.", s: (S) => ((S.giftcards || {}).activo !== false ? "A la venta" : "Apagado") },
     { k: "maquinita", g: "Clientes", t: "Maquinita", d: "Premios, tiradas por día, imágenes de los rodillos y si se muestra en la web.", s: (S) => { const m = S.maquinita || {}, n = Math.max(1, +m.fichas_dia || 1); return (m.activo !== false ? "Visible" : "Oculta") + ` · ${n} ${n === 1 ? "tirada" : "tiradas"} por día`; } },
     { k: "votacion", g: "Clientes", t: "Votación", d: "Una pregunta con opciones para que voten en la web.", s: (S) => ((S.votacion || {}).activo ? "Abierta" : "Apagada") },
@@ -2018,7 +2023,23 @@
     form.dataset.orig = ajKey(form);
     if (cur.k === "votacion") setTimeout(votResultados, 0);
     if (cur.k === "maquinita") margenMaq(form);
+    if (cur.k === "club") selloTpl("ver");
   }
+  // plantilla de utilidad del aviso de sello del Local (084): estado en Meta y botón para crearla tal cual la espera el código
+  async function selloTpl(accion) {
+    const el = $("#selloTpl"); if (!el) return;
+    const nombre = (P.settings.club_wa || {}).plantilla || "sello_local_v1";
+    const ESTADO = { APPROVED: "aprobada ✓", PENDING: "en revisión de Meta", REJECTED: "rechazada", PAUSED: "pausada", DISABLED: "deshabilitada" };
+    el.innerHTML = `<span class="hintp">${accion === "crear" ? "Mandándola a Meta…" : "Consultando la plantilla…"}</span>`;
+    try {
+      if (accion === "crear") await API.createSelloTemplate();
+      const t = (await API.listTemplates()).find((x) => x.nombre === nombre);
+      if (!t) { el.innerHTML = `<span class="hintp">La plantilla <b>${esc(nombre)}</b> todavía no existe.</span> <button type="button" class="btn" data-sellotpl="crear">Crear plantilla en Meta</button>`; return; }
+      const cat = t.categoria && t.categoria !== "UTILITY" ? ` <b>Ojo:</b> Meta la pasó a ${esc(t.categoria)} (se cobra como marketing).` : "";
+      el.innerHTML = `<span class="hintp">Plantilla <b>${esc(nombre)}</b>: ${esc(ESTADO[t.estado] || t.estado)}${t.motivo ? ` (${esc(t.motivo)})` : ""}.${cat}${t.estado === "APPROVED" ? "" : " Prendé el aviso recién cuando esté aprobada."}</span>`;
+    } catch (err) { el.innerHTML = `<span class="hintp err">${esc(err.message || "No pude consultar Meta")}</span> <button type="button" class="linkbtn" data-sellotpl="ver">Reintentar</button>`; }
+  }
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-sellotpl]"); if (b) selloTpl(b.dataset.sellotpl); });
   async function votResultados() {
     const v = P.settings.votacion || {}, el = $("#votRes"); if (!el || !v.id) return;
     try { const r = await API.pollResults(v.id), ops = v.opciones || [];
@@ -2045,6 +2066,7 @@
       }
       if (k === "club") await API.saveSetting("club", { activo: !!f.activo, meta: Math.max(2, Math.min(20, +f.meta || 8)), sellos_por_pedido: 1, premio: (f.premio || "").trim(), minimo: Math.max(0, +f.minimo || 0),
         premio_set: !!f.pset, premio_descuento: Math.max(0, Math.min(100, +f.pdesc || 0)), premio_tope: Math.max(0, +f.ptope || 0), regalo: !!f.regalo, sello_resena: !!f.sres });
+      if (k === "club" && "wa_demora" in f) await API.saveSetting("club_wa", { plantilla: "sello_local_v1", idioma: "es_AR", ...(P.settings.club_wa || {}), activo: !!f.wa_on, demora_min: Math.max(15, Math.min(600, Math.round(+f.wa_demora || 45))) });
       if (k === "maquinita") {
         const premios = MQ_PREM.map(([id, , , , tipo]) => { const tp = MQ_TIPO.some(([k]) => k === f["pk_" + id]) ? f["pk_" + id] : tipo;
           return { id, activo: !!f["pa_" + id], titulo: (f["pt_" + id] || "").trim(), chance: Math.max(0, Math.min(100, +String(f["pc_" + id] || "0").replace(",", ".") || 0)), tipo: tp, valor: tp === "mochi" ? 0 : Math.max(0, Math.round(+f["pv_" + id] || 0)) }; });
