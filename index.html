@@ -81,8 +81,8 @@
 <link rel="stylesheet" href="css/site.css">
 </head>
 <body>
-<script>/* la página (home, gift-cards, armar, listo) antes de dibujar: así no se ven ni se descargan las secciones de otras páginas (la misma cuenta que js/site.js) */
-(function () { var q = new URLSearchParams(location.search).get("p"), p = (q || location.pathname.replace(/\/+$/, "").split("/").pop() || "").replace(/\.html$/, ""); document.body.dataset.page = ["gift-cards", "armar", "listo"].indexOf(p) >= 0 ? p : "home"; })();</script>
+<script>/* la página (home, gift-cards, armar, listo; /gracias = listo sin armado) antes de dibujar: así no se ven ni se descargan las secciones de otras páginas (la misma cuenta que js/site.js) */
+(function () { var q = new URLSearchParams(location.search).get("p"), p = (q || location.pathname.replace(/\/+$/, "").split("/").pop() || "").replace(/\.html$/, ""); if (p === "gracias" || (p === "listo" && /[?&]local=/.test(location.search))) { document.body.dataset.sinarmar = "1"; p = "listo"; } document.body.dataset.page = ["gift-cards", "armar", "listo"].indexOf(p) >= 0 ? p : "home"; })();</script>
 <div class="proto" id="demoBar" hidden>Modo demo · los pedidos y sellos se guardan solo en este navegador</div>
 <div class="proto" id="errBar" hidden></div>
 
@@ -326,15 +326,19 @@
     <div class="wrap">
       <div class="ls-hero">
         <img src="img/sm/mochito-cup.webp" alt="" class="ls-mito" loading="lazy" decoding="async">
-        <span class="eyebrow">Ya lo tenés</span>
-        <h1 id="t-listo">¡Llegó tu Setto!</h1>
-        <p>Armá tu bebida, contanos qué tal y mirá tus sellos.</p>
+        <span class="eyebrow ls-p-armar">Ya lo tenés</span><span class="eyebrow ls-p-gracias">Setto Club</span>
+        <h1 id="t-listo"><span class="ls-p-armar">¡Llegó tu Setto!</span><span class="ls-p-gracias">¡Gracias por tu pedido!</span></h1>
+        <p class="ls-p-armar">Armá tu bebida, contanos qué tal y mirá tus sellos.</p>
+        <p class="ls-p-gracias">Mirá tus sellos, contanos qué tal y conocé la membresía de café.</p>
       </div>
       <nav class="ls-tiles" aria-label="Qué hacer ahora">
-        <a href="#armar"><i>1</i><b>Armar mi bebida</b><span>Lleva un minuto</span></a>
-        <a href="#lsRes"><i>2</i><b>Dejar mi reseña</b><span>Con foto si querés</span></a>
-        <a href="#club"><i>3</i><b>Ver mis sellos</b><span>Setto Club</span></a>
+        <a href="#armar" class="ls-t-armar"><i>1</i><b>Armar mi bebida</b><span>Lleva un minuto</span></a>
+        <a href="#club" class="ls-t-club"><i>1</i><b>Ver mis sellos</b><span>Setto Club</span></a>
+        <a href="#lsRes" class="ls-t-res"><i id="lsResNum">2</i><b>Dejar mi reseña</b><span>Con foto si querés</span></a>
+        <a href="#club" class="ls-t-club2"><i>3</i><b>Ver mis sellos</b><span>Setto Club</span></a>
+        <a href="#mbr" class="ls-t-mbr" id="lsMbrTile" hidden><i>2</i><b>Membresía de café</b><span>Tu café de cada día</span></a>
       </nav>
+      <a class="ls-srs" id="lsSrs" href="#lsRes" hidden><span aria-hidden="true">🎁</span><span><b>1 sello gratis por tu reseña</b><small>Dejala con un comentario o una foto. Vale en tu primera compra.</small></span><em>Dejar reseña</em></a>
       <div class="ls-more">
         <a class="btn" href="/#sets">Hacer otro pedido</a>
         <a class="btn" id="lsGc" href="/gift-cards?desde=listo">🎁 Regalar una gift card</a>
@@ -370,6 +374,19 @@
         <img src="img/sm/mochito-run.webp" alt="" loading="lazy" decoding="async">
         <p><b>¿Te gustó?</b> Subí una historia y etiquetanos en <a href="https://instagram.com/setto.project" target="_blank" rel="noopener">@setto.project</a>.</p>
         <div class="ctas"><a class="btn solid" href="/#sets">Hacer un pedido</a><a class="btn" href="img/armar/guia-setto.pdf" download>Descargar la guía (PDF)</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="blk mbr" id="mbr" aria-labelledby="t-mbr" hidden>
+    <div class="wrap">
+      <div class="mbr-card">
+        <span class="eyebrow">Membresía de café</span>
+        <h2 id="t-mbr">Tu café de todos los días, resuelto</h2>
+        <p id="mbrTxt"></p>
+        <div class="mbr-planes" id="mbrPlanes"></div>
+        <a class="btn solid big" id="mbrBtn" target="_blank" rel="noopener">Quiero la membresía</a>
+        <small class="muted">Te abre WhatsApp con el mensaje listo. También te sumás en el mostrador: se paga en efectivo, transferencia o posnet.</small>
       </div>
     </div>
   </section>

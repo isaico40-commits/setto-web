@@ -10,7 +10,7 @@
     y "Otro" para cargar uno suelto con nombre y precio a mano.
   - Setto Club en el mostrador (migración 065): celular opcional en la comanda. Al quedar cobrada suma el sello sola
     (mismas reglas que la web); si se anula, lo descuenta. El premio se canjea a mano con "Canjear" (redeem_reward).
-  - Ticket del cliente con QR (migración 066): abre /listo?local=<código> para dejar la reseña de esa compra;
+  - Ticket del cliente con QR (migración 066): abre /gracias?local=<código> (antes /listo, sigue andando) para dejar la reseña de esa compra;
     si es la primera compra de ese celular, la base regala 1 sello (mismas reglas que la web).
 */
 (function () {
@@ -763,7 +763,7 @@
   // QR para dejar la reseña de esta compra (066). Sin código (falta la migración) o sin cobrar, no va.
   function qrResenaHtml(c) {
     if (!c.resena_code || !c.pagado || c.estado === "anulada" || typeof window.qrcode !== "function") return "";
-    const url = `${location.origin}/listo?local=${encodeURIComponent(c.resena_code)}`;
+    const url = `${location.origin}/gracias?local=${encodeURIComponent(c.resena_code)}`;
     let svg = "";
     try { const q = window.qrcode(0, "M"); q.addData(url); q.make(); svg = q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); } catch (_) { return ""; }
     const regalo = S.club.activo !== false && S.club.sello_resena !== false;

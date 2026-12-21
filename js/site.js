@@ -4,9 +4,14 @@
   const $ = (s) => document.querySelector(s);
   const money = (n) => (Number(n) < 0 ? "−$" : "$") + Math.abs(Number(n || 0)).toLocaleString("es-AR");
   const lcFirst = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
-  const PAGE = (() => { const q = new URLSearchParams(location.search).get("p"); const p = (q || location.pathname.replace(/\/+$/, "").split("/").pop() || "").replace(/\.html$/, ""); return ["gift-cards", "armar", "listo"].includes(p) ? p : "home"; })();
+  const PAGE0 = (() => { const q = new URLSearchParams(location.search).get("p"); const p = (q || location.pathname.replace(/\/+$/, "").split("/").pop() || "").replace(/\.html$/, ""); return ["gift-cards", "armar", "listo", "gracias"].includes(p) ? p : "home"; })();
+  // /gracias = /listo sin el armado de la bebida (retiro en el local y compras en el mostrador): sellos, membresía y reseña.
+  // /listo?local=<código> (QR del ticket) también va sin armado. Por dentro es la misma página "listo".
+  const GRACIAS = PAGE0 === "gracias" || (PAGE0 === "listo" && new URLSearchParams(location.search).has("local"));
+  const PAGE = PAGE0 === "gracias" ? "listo" : PAGE0, PURL = GRACIAS ? "gracias" : PAGE;
+  if (GRACIAS) document.body.dataset.sinarmar = "1";
   document.body.dataset.page = PAGE;
-  if (PAGE === "gift-cards") document.title = "Gift cards · Setto"; if (PAGE === "armar") document.title = "Cómo armar tu bebida · Setto"; if (PAGE === "listo") document.title = "¡Llegó tu Setto! · Setto";
+  if (PAGE === "gift-cards") document.title = "Gift cards · Setto"; if (PAGE === "armar") document.title = "Cómo armar tu bebida · Setto"; if (PAGE === "listo") document.title = GRACIAS ? "¡Gracias por tu pedido! · Setto" : "¡Llegó tu Setto! · Setto";
   const irA = (hash) => { if (hash === "#sets" && findeTapa()) hash = "#finde"; if (PAGE === "home") location.hash = hash; else location.href = "/" + hash; };
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -584,7 +589,7 @@
   }
   (function regaloDesdeLink() {
     const t = new URLSearchParams(location.search).get("regalo"); if (!t || !/^[A-Za-z0-9-]{16,64}$/.test(t)) return;
-    try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PAGE : "") + location.hash); } catch (_) {}
+    try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PURL : "") + location.hash); } catch (_) {}
     window.__regalo = t;
   })();
 
@@ -1149,6 +1154,21 @@
     $("#dTopMas").hidden = l.length <= TOPN;
     $("#dTop").hidden = false; renderDestacados();
   }
+  /* ---------- /gracias: CTA de la membresía de café (settings.membresias, se vende en el local o por WhatsApp) ---------- */
+  function renderMembresiaCta() {
+    const sec = $("#mbr"); if (!sec) return;
+    const m = S.membresias || {}, planes = (m.planes || []).filter((p) => p && p.combos > 0 && p.precio > 0);
+    const tile = $("#lsMbrTile");
+    sec.hidden = !GRACIAS || m.activo === false || !planes.length || !S.whatsapp; if (tile) tile.hidden = sec.hidden;
+    const sr = $("#lsSrs"); if (sr) sr.hidden = !GRACIAS || !selloResOn(); // sello de regalo por la reseña de la primera compra (Panel → Ajustes → Setto Club)
+    const rn = $("#lsResNum"); if (rn && GRACIAS) rn.textContent = sec.hidden ? "2" : "3"; // en /gracias: sellos, membresía, reseña
+    if (sec.hidden) return;
+    const sem = (d) => (d % 7 === 0 ? (d / 7 === 1 ? "1 semana" : d / 7 + " semanas") : d + " días");
+    const zona = ((m.envios || {}).zona || "").trim();
+    $("#mbrTxt").textContent = `${m.combo || "Café caliente + medialuna"}. Lo retirás en el local${zona ? ", o te lo llevamos caminando y sin cargo " + zona.charAt(0).toLowerCase() + zona.slice(1) : ""}.`;
+    $("#mbrPlanes").innerHTML = planes.map((p, i) => `<div class="mbr-pl${i === 0 ? " f" : ""}"><b>${esc(p.nombre)}</b><span>${p.combos} combos · ${esc(sem(p.dias || 14))}</span><em class="num">${esc(money(p.precio))}</em><small>${esc(money(Math.round(p.precio / p.combos)))} cada combo</small></div>`).join("");
+    $("#mbrBtn").href = `https://wa.me/${S.whatsapp}?text=${encodeURIComponent("¡Hola Setto! Quiero la membresía de café ☕ ¿Me contás cómo me sumo?")}`;
+  }
   function renderClubInfo() {
     const c = S.club || {};
     $("#club").hidden = c.activo === false;
@@ -1158,6 +1178,7 @@
     const premio = esc(premioTxt()).replace("un set de regalo", "<b>un set de regalo</b>").replace(/(\d+% off)/, "<b>$1</b>");
     $("#clubPremio").innerHTML = `Con ${c.meta || 8} sellos, tu pedido viene con ${premio}.` + (c.minimo > 0 ? ` Suman los pedidos desde ${esc(money(c.minimo))}.` : "");
     renderValor();
+    if (GRACIAS && c.activo !== false) $("#clubIntro").textContent = "Cada compra suma sellos, en el local o en la web.";
     // link "Ver mi tarjeta" del WhatsApp del local (?tarjeta=<celular>#club): busca la tarjeta sola una vez
     if (tarjetaAlCargar && c.activo !== false && $("#cardForm")) {
       $("#cardPhone").value = tarjetaAlCargar; tarjetaAlCargar = "";
@@ -1200,9 +1221,9 @@
   }
   window.SettoMaquinita = abrirMaq; // Mochito la abre desde su globo
   // la maquinita ya no tiene página propia: /maquinita y /?maquinita abren el pop up
-  let tarjetaAlCargar = PAGE === "home" ? String(new URLSearchParams(location.search).get("tarjeta") || "").replace(/\D/g, "").slice(0, 15) : "";
+  let tarjetaAlCargar = PAGE === "home" || GRACIAS ? String(new URLSearchParams(location.search).get("tarjeta") || "").replace(/\D/g, "").slice(0, 15) : "";
   let maqAlCargar = new URLSearchParams(location.search).has("maquinita"); // se abre cuando llegan los ajustes
-  if (maqAlCargar) { try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PAGE : "") + location.hash); } catch (_) {} }
+  if (maqAlCargar) { try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PURL : "") + location.hash); } catch (_) {} }
   // link directo a un producto para anuncios y WhatsApp: /?producto=set-yoru o /?producto=spooky-set (id o nombre). Abre su ficha cuando llega la carta.
   let prodAlCargar = PAGE === "home" ? String(new URLSearchParams(location.search).get("producto") || "").trim().toLowerCase().slice(0, 60) : "";
   const slugProd = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -1843,7 +1864,7 @@
   (function desdeLink() {
     const t = new URLSearchParams(location.search).get("seguir"); if (!t || !/^[A-Za-z0-9-]{16,64}$/.test(t)) return;
     try { const l = misPedidos().filter((x) => x.track !== t); l.unshift({ code: "", phone: "", track: t, at: Date.now() }); localStorage.setItem(SKEY, JSON.stringify(l.slice(0, 8))); } catch (_) {}
-    try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PAGE : "") + location.hash); } catch (_) {}
+    try { history.replaceState(null, "", location.pathname + (PAGE !== "home" ? "?p=" + PURL : "") + location.hash); } catch (_) {}
     window.scrollTo(0, 0);
   })();
   let trackT = null, trackVivos = [], MIOS = [];
@@ -1920,8 +1941,8 @@
       ${cambioHtml(o)}
       ${selloResHtml(o)}
       ${pushHtml(o)}
-      ${o.status === "entregado" ? `<div class="trk-acts">${clubOn() ? `<button class="btn" data-vercard="${esc(o.code)}">Ver mis sellos</button>` : ""}${o.resena ? `<span class="muted" style="font-size:.84rem;align-self:center">¡Gracias por tu reseña!</span>` : `<button class="btn solid" data-resena="${esc(o.code)}">Dejar reseña</button>`}<a class="btn" href="/listo">Cómo armar tu bebida</a></div>`
-        : o.status === "pendiente" && idx === 2 ? `<div class="trk-acts"><a class="btn" href="/listo">Cómo armar tu bebida</a></div>` : ""}</div>`;
+      ${o.status === "entregado" ? `<div class="trk-acts">${clubOn() ? `<button class="btn" data-vercard="${esc(o.code)}">Ver mis sellos</button>` : ""}${o.resena ? `<span class="muted" style="font-size:.84rem;align-self:center">¡Gracias por tu reseña!</span>` : `<button class="btn solid" data-resena="${esc(o.code)}">Dejar reseña</button>`}${o.modo === "envio" ? `<a class="btn" href="/listo">Cómo armar tu bebida</a>` : ""}</div>`
+        : o.status === "pendiente" && idx === 2 && o.modo === "envio" ? `<div class="trk-acts"><a class="btn" href="/listo">Cómo armar tu bebida</a></div>` : ""}</div>`;
   }
   /* ---------- avisos push: el cliente acepta notificaciones de su pedido ---------- */
   const PKEY = "setto-push";
@@ -2256,7 +2277,7 @@
   let pintado = false;
   function pintar(settings, products) {
     S = settings; adapt(products); syncCart();
-    renderTema(); renderHero(); renderUbicacion(); renderStickers(); renderFaq(); renderAbierto(); renderGift(); renderGiftHome(); renderApps(); renderConviene(); renderEspecial(); renderSets(); renderCarta(); heroPrecio(); renderClubInfo(); renderMaquinita(); renderFooter(); renderBadge();
+    renderTema(); renderHero(); renderUbicacion(); renderStickers(); renderFaq(); renderAbierto(); renderGift(); renderGiftHome(); renderApps(); renderConviene(); renderEspecial(); renderSets(); renderCarta(); heroPrecio(); renderClubInfo(); renderMembresiaCta(); renderMaquinita(); renderFooter(); renderBadge();
     abrirProductoDelLink();
     if (pintado) return;
     pintado = true;

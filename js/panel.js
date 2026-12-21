@@ -96,7 +96,7 @@
   /* =================== PEDIDOS =================== */
   const linkSeguir = (o) => (o.track ? `${location.origin}/?seguir=${o.track}` : `${location.origin}/`);
   const M = window.SettoMSG, primerNombre = (o) => (o.nombre || "").split(" ")[0];
-  const linkListo = (o) => (o.track ? `${location.origin}/listo?seguir=${o.track}` : `${location.origin}/listo`);
+  const linkListo = (o) => `${location.origin}/${o.modo === "envio" ? "listo" : "gracias"}${o.track ? `?seguir=${o.track}` : ""}`; // retiro: sin el armado de la bebida
   const faltanTxt = (c) => (c.faltan || []).map((f) => `${f.qty} ${String(f.nombre).replace(/^Mochi /, "mochi ")}${f.size ? ` (${f.size})` : ""}`).join(" y ");
   const cambioTxt = (o) => M.render("pedir_cambio", { nombre: primerNombre(o), codigo: o.code, faltan: faltanTxt(o.cambio || {}), link: linkSeguir(o) }, P.settings);
   function cambioBox(o) {
@@ -120,7 +120,7 @@
   function resenaTxt(o) {
     const s = Number(o.sellos) || 0;
     const club = P.settings.club || {}, regalo = o.primera_compra && club.activo !== false && club.sello_resena !== false;
-    return M.render("pedir_resena", { nombre: primerNombre(o), codigo: o.code, link: linkListo(o), sellos: s > 0 ? `Sumaste ${s === 1 ? "1 sello" : s + " sellos"} al Setto Club.` : "", sello_resena: regalo ? M.SELLO_RESENA : "" }, P.settings);
+    return M.render(o.modo === "envio" ? "pedir_resena" : "pedir_resena_retiro", { nombre: primerNombre(o), codigo: o.code, link: linkListo(o), sellos: s > 0 ? `Sumaste ${s === 1 ? "1 sello" : s + " sellos"} al Setto Club.` : "", sello_resena: regalo ? M.SELLO_RESENA : "" }, P.settings);
   }
   function avisoTxt(o) {
     const e = o.etapa || "recibido", key = e === "listo" ? (o.modo === "envio" ? "aviso_camino" : "aviso_listo") : e === "preparando" ? "aviso_preparando" : "aviso_recibido";
