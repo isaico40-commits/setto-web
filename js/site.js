@@ -65,14 +65,16 @@
   const stockDe = (p) => {
     if (!STOCK || !p) return null;
     const id = mochiDe(p);
-    if (pvDe(id)) return null; // en preventa no se mira el stock de hoy
+    if (pvDe(id) && !pvCupo(id)) return null; // en preventa no se mira el stock de hoy (con cupo, la base manda lo que queda de la preventa)
     return Object.prototype.hasOwnProperty.call(STOCK, id) ? Number(STOCK[id]) : null;
   };
   // lo que ve el cliente = stock − lo que ya tiene en su carrito (contador en vivo)
   const libreDe = (p) => { const n = stockDe(p); if (n === null) return null; return n - enCarrito(mochiDe(p)); };
-  const badgeInner = (p) => { if (!p.agotado && pvDe(mochiDe(p))) return '<span class="badge">Preventa</span>'; const n = stockDe(p), l = libreDe(p); if (n === null || p.agotado) return ""; return n <= 0 ? '<span class="badge">Sin stock hoy</span>' : l <= 0 ? '<span class="badge low">En tu pedido</span>' : l <= umbral() ? '<span class="badge low">¡Últimos!</span>' : ""; };
+  const badgeInner = (p) => { if (!p.agotado && pvDe(mochiDe(p))) { const q = stockDe(p); return q !== null && q <= 0 ? '<span class="badge">Preventa agotada</span>' : '<span class="badge">Preventa</span>'; } const n = stockDe(p), l = libreDe(p); if (n === null || p.agotado) return ""; return n <= 0 ? '<span class="badge">Sin stock hoy</span>' : l <= 0 ? '<span class="badge low">En tu pedido</span>' : l <= umbral() ? '<span class="badge low">¡Últimos!</span>' : ""; };
   const lineInner = (p) => {
-    const pv = !p.agotado && pvDe(mochiDe(p)); if (pv) return `<p class="stk">Preventa: pedilo hoy y lo tenés desde el ${esc(pvTxt(pv))}</p>`;
+    const pv = !p.agotado && pvDe(mochiDe(p));
+    if (pv) { const q = stockDe(p), l = libreDe(p); if (q !== null && q <= 0) return '<p class="stk out">Se terminó la preventa</p>';
+      return `<p class="stk ${q !== null && l <= umbral() ? "low" : ""}">Preventa: pedilo hoy y lo tenés desde el ${esc(pvTxt(pv))}${q !== null ? (l <= 0 ? " · ya tenés los que quedan en tu pedido" : ` · ${l === 1 ? "queda" : "quedan"} <b class="num stkn">${l}</b>`) : ""}</p>`; }
     const n = stockDe(p), l = libreDe(p); if (n === null || p.agotado) return "";
     if (n <= 0) return '<p class="stk out">No hay stock disponible</p>';
     if (l <= 0) return `<p class="stk low">Ya tenés ${n === 1 ? "el último" : `los ${n} que quedan`} en tu pedido</p>`;
@@ -94,7 +96,10 @@
   const mochiDe = (p) => (!p ? null : fmt(p) === "set" ? p.set_mochi : fmt(p) === "mochi" ? p.oferta_de || p.id : null);
   /* preventa (settings.preventa = { "mochi-tiramisu": "2026-12-22" }): hasta esa fecha se pide sin mirar el stock
      y el pedido solo ofrece horarios desde ese día. Pasada la fecha vuelve a ser un producto normal. */
-  const pvDe = (id) => { const d = id && (S.preventa || {})[id]; return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && d > fechaKey(new Date()) ? d : null; };
+  // acepta { id: "2026-12-22" } o { id: { desde, cupo, abre } }
+  const pvCfg = (id) => { const v = id && (S.preventa || {})[id]; return typeof v === "string" ? { desde: v } : v && typeof v === "object" ? v : null; };
+  const pvCupo = (id) => (Number((pvCfg(id) || {}).cupo) || 0) > 0;
+  const pvDe = (id) => { const d = (pvCfg(id) || {}).desde; return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && d > fechaKey(new Date()) ? d : null; };
   // el primer día que se atiende desde esa fecha ("martes 23")
   const pvTxt = (d) => { const day = new Date(d + "T12:00:00"); for (let i = 0; i < 7 && !franjasDia(day).length; i++) day.setDate(day.getDate() + 1); return day.toLocaleDateString("es-AR", { weekday: "long", day: "numeric" }); };
   // la fecha más lejana de preventa entre lo que hay en el carrito (null = nada en preventa)
