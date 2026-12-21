@@ -65,12 +65,16 @@
   const stockDe = (p) => {
     if (!STOCK || !p) return null;
     const id = mochiDe(p);
+    if (pvDe(id) && !pvCupo(id)) return null; // en preventa no se mira el stock de hoy (con cupo, la base manda lo que queda de la preventa)
     return Object.prototype.hasOwnProperty.call(STOCK, id) ? Number(STOCK[id]) : null;
   };
   // lo que ve el cliente = stock − lo que ya tiene en su carrito (contador en vivo)
   const libreDe = (p) => { const n = stockDe(p); if (n === null) return null; return n - enCarrito(mochiDe(p)); };
-  const badgeInner = (p) => { const n = stockDe(p), l = libreDe(p); if (n === null || p.agotado) return ""; return n <= 0 ? '<span class="badge">Sin stock hoy</span>' : l <= 0 ? '<span class="badge low">En tu pedido</span>' : l <= umbral() ? '<span class="badge low">¡Últimos!</span>' : ""; };
+  const badgeInner = (p) => { if (!p.agotado && pvDe(mochiDe(p))) { const q = stockDe(p); return q !== null && q <= 0 ? '<span class="badge">Preventa agotada</span>' : '<span class="badge">Preventa</span>'; } const n = stockDe(p), l = libreDe(p); if (n === null || p.agotado) return ""; return n <= 0 ? '<span class="badge">Sin stock hoy</span>' : l <= 0 ? '<span class="badge low">En tu pedido</span>' : l <= umbral() ? '<span class="badge low">¡Últimos!</span>' : ""; };
   const lineInner = (p) => {
+    const pv = !p.agotado && pvDe(mochiDe(p));
+    if (pv) { const q = stockDe(p), l = libreDe(p); if (q !== null && q <= 0) return '<p class="stk out">Se terminó la preventa</p>';
+      return `<p class="stk ${q !== null && l <= umbral() ? "low" : ""}">Preventa: pedilo hoy y lo tenés desde el ${esc(pvTxt(pv))}${q !== null ? (l <= 0 ? " · ya tenés los que quedan en tu pedido" : ` · ${l === 1 ? "queda" : "quedan"} <b class="num stkn">${l}</b>`) : ""}</p>`; }
     const n = stockDe(p), l = libreDe(p); if (n === null || p.agotado) return "";
     if (n <= 0) return '<p class="stk out">No hay stock disponible</p>';
     if (l <= 0) return `<p class="stk low">Ya tenés ${n === 1 ? "el último" : `los ${n} que quedan`} en tu pedido</p>`;
@@ -90,6 +94,17 @@
   /* el stock frena: no se puede pedir más de lo que hay (la base también lo controla) */
   // un mochi en promo (Panel → Especial, "Es promo de") usa el stock del mochi de la carta
   const mochiDe = (p) => (!p ? null : fmt(p) === "set" ? p.set_mochi : fmt(p) === "mochi" ? p.oferta_de || p.id : null);
+  /* preventa (settings.preventa = { "mochi-tiramisu": "2026-12-22" }): hasta esa fecha se pide sin mirar el stock
+     y el pedido solo ofrece horarios desde ese día. Pasada la fecha vuelve a ser un producto normal. */
+  // acepta { id: "2026-12-22" } o { id: { desde, cupo, abre } }
+  const pvCfg = (id) => { const v = id && (S.preventa || {})[id]; return typeof v === "string" ? { desde: v } : v && typeof v === "object" ? v : null; };
+  const pvCupo = (id) => (Number((pvCfg(id) || {}).cupo) || 0) > 0;
+  const pvDe = (id) => { const d = (pvCfg(id) || {}).desde; return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && d > fechaKey(new Date()) ? d : null; };
+  // el primer día que se atiende desde esa fecha ("martes 23")
+  const pvTxt = (d) => { const day = new Date(d + "T12:00:00"); for (let i = 0; i < 7 && !franjasDia(day).length; i++) day.setDate(day.getDate() + 1); return day.toLocaleDateString("es-AR", { weekday: "long", day: "numeric" }); };
+  // la fecha más lejana de preventa entre lo que hay en el carrito (null = nada en preventa)
+  const pvCarrito = () => cart.reduce((a, c) => { const p = find(c.id); for (const id of [mochiDe(p), ...(c.mochis || [])]) { const d = pvDe(id); if (d && (!a || d > a)) a = d; } return a; }, null);
+  const pvNombres = () => [...new Set(cart.flatMap((c) => { const p = find(c.id); return [mochiDe(p), ...(c.mochis || [])].filter((id) => pvDe(id)).map((id) => (find(id) || {}).nombre || "mochi"); }))];
   const sinStock = (p) => { const n = stockDe(p); return n !== null && n <= 0; };
   const enCarrito = (mid) => cart.reduce((a, c) => a + (mochiDe(find(c.id)) === mid ? c.qty : 0) + (c.mochis || []).filter((x) => x === mid).length * c.qty, 0);
   function frenoStock(p, extra) {
@@ -1444,7 +1459,16 @@
   // hoy y mañana: turnos para elegir, franjas cerradas y turnos llenos (se ven pero no se eligen) y un aviso si hace falta.
   // desde/hasta arman también los días de reserva (de pasado mañana a 6 días: hasta ahí llega turnos_ocupados)
   const RES_DESDE = 2, RES_HASTA = 6;
-  function horarios(desde = 0, hasta = RES_DESDE - 1, tope = 40) {
+  const diaN = (d) => { const x = new Date(); x.setDate(x.getDate() + d); return x; };
+  // con un producto en preventa en el carrito: arranca en esa fecha y la lista principal son los 2 primeros días que se atiende
+  function ventana() {
+    const pv = pvCarrito(); if (!pv) return { a: 0, b: RES_DESDE - 1 };
+    let a = 0; while (a < RES_HASTA && fechaKey(diaN(a)) < pv) a++;
+    let b = a, n = 0; for (let d = a; d <= RES_HASTA; d++) { if (franjasDia(diaN(d)).length) { b = d; if (++n === 2) break; } }
+    return { a, b };
+  }
+  function horarios(desde, hasta, tope = 40) {
+    if (desde === undefined) ({ a: desde, b: hasta } = ventana());
     const r = S.retiro || {}, now = new Date(), dias = [], avisos = [];
     let n = 0;
     for (let d = desde; d <= hasta && n < tope; d++) {
@@ -1477,7 +1501,7 @@
     }
     return { dias, avisos, libres: dias.flatMap((g) => g.items.filter((x) => x.ok).map((x) => x.txt)) };
   }
-  const reservas = () => horarios(RES_DESDE, RES_HASTA, Infinity);
+  const reservas = () => horarios(Math.max(RES_DESDE, ventana().b + 1), RES_HASTA, Infinity);
   const slots = () => [...horarios().libres, ...reservas().libres];
   // una reserva (otro día) se paga solo por transferencia
   const esReserva = () => !!form.hora && reservas().libres.includes(form.hora);
@@ -1492,10 +1516,11 @@
     // la reserva vive en el mismo select: "Reservar para otro día" → días → turnos de ese día
     if (form.hora && R.libres.includes(form.hora)) form.res = (R.dias.find((g) => g.items.some((x) => x.txt === form.hora)) || {}).key || form.res;
     let ops;
-    if (form.res === "dias") ops = `<option value="">Elegí el día</option>${resDias.map((g) => `<option value="__d:${g.key}">${esc(cap(g.nom))}</option>`).join("")}<option value="__hoy">← Hoy o mañana</option>`;
+    if (form.res === "dias") ops = `<option value="">Elegí el día</option>${resDias.map((g) => `<option value="__d:${g.key}">${esc(cap(g.nom))}</option>`).join("")}<option value="__hoy">${pvCarrito() ? "← Volver" : "← Hoy o mañana"}</option>`;
     else if (form.res) { const g = R.dias.find((x) => x.key === form.res); ops = `<option value="">Elegí un horario</option>${g ? `<optgroup label="${esc(cap(g.nom))}">${g.items.map(opt).join("")}</optgroup>` : ""}<option value="__res">← Otro día</option>`; }
     else ops = `<option value="">Elegí un horario</option>${H.dias.map((g) => `<optgroup label="${esc(cap(g.nom))}">${g.items.map(opt).join("")}</optgroup>`).join("")}${resDias.length ? `<option value="__res">📅 Reservar para otro día</option>` : ""}`;
-    return `<label class="f" for="fHora">${lab}${!form.res && H.avisos.length ? `<span class="hora-aviso">${H.avisos.map(esc).join("<br>")}</span>` : ""}<select id="fHora">${ops}</select><span class="hintf">${esc(HORARIO)} Pedí con al menos ${r.anticipacionMin || 0} minutos.</span></label>`;
+    const pv = pvCarrito(), pvAv = pv ? `<span class="hora-aviso">${esc(pvNombres().join(" y "))} ${pvNombres().length > 1 ? "están" : "está"} en preventa: ${isEnv ? "te lo llevamos" : "lo retirás"} desde el ${esc(pvTxt(pv))}.</span>` : "";
+    return `<label class="f" for="fHora">${lab}${pvAv}${!form.res && H.avisos.length ? `<span class="hora-aviso">${H.avisos.map(esc).join("<br>")}</span>` : ""}<select id="fHora">${ops}</select><span class="hintf">${esc(HORARIO)} Pedí con al menos ${r.anticipacionMin || 0} minutos.</span></label>`;
   }
   // trae los horarios de nuevo: si cerraron una franja con la web abierta, el cliente no la puede elegir
   async function refrescarHorarios() {
