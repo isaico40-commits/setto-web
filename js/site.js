@@ -11,7 +11,7 @@
   const PAGE = PAGE0 === "gracias" ? "listo" : PAGE0, PURL = GRACIAS ? "gracias" : PAGE;
   if (GRACIAS) document.body.dataset.sinarmar = "1";
   document.body.dataset.page = PAGE;
-  if (PAGE === "gift-cards") document.title = "Gift cards · Setto"; if (PAGE === "armar") document.title = "Cómo armar tu bebida · Setto"; if (PAGE === "listo") document.title = GRACIAS ? "¡Gracias por venir! · Setto" : "¡Llegó tu Setto! · Setto";
+  if (PAGE === "gift-cards") document.title = "Gift cards · Setto"; if (PAGE === "armar") document.title = "Cómo armar tu bebida · Setto"; if (PAGE === "listo") document.title = GRACIAS ? "¡Gracias por tu pedido! · Setto" : "¡Llegó tu Setto! · Setto";
   const irA = (hash) => { if (hash === "#sets" && findeTapa()) hash = "#finde"; if (PAGE === "home") location.hash = hash; else location.href = "/" + hash; };
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -1160,6 +1160,7 @@
     const m = S.membresias || {}, planes = (m.planes || []).filter((p) => p && p.combos > 0 && p.precio > 0);
     const tile = $("#lsMbrTile");
     sec.hidden = !GRACIAS || m.activo === false || !planes.length || !S.whatsapp; if (tile) tile.hidden = sec.hidden;
+    const sr = $("#lsSrs"); if (sr) sr.hidden = !GRACIAS || !selloResOn(); // sello de regalo por la reseña de la primera compra (Panel → Ajustes → Setto Club)
     const rn = $("#lsResNum"); if (rn && GRACIAS) rn.textContent = sec.hidden ? "2" : "3"; // en /gracias: sellos, membresía, reseña
     if (sec.hidden) return;
     const sem = (d) => (d % 7 === 0 ? (d / 7 === 1 ? "1 semana" : d / 7 + " semanas") : d + " días");
