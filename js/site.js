@@ -1150,7 +1150,7 @@
     const sec = $("#topclub"); if (!sec || !API.topClubPublico) return;
     let r; try { r = await API.topClubPublico(); } catch (_) { return; } // sin la migración 067: la sección queda oculta
     const l = (r && r.activo && r.top) || [];
-    if (l.length < 3 || (S.club || {}).activo === false) { sec.hidden = true; $("#dTop").hidden = true; renderDestacados(); return; }
+    if (l.length < 3 || (S.club || {}).activo === false) { sec.hidden = true; $("#dTop").hidden = true; $("#lsTop").hidden = true; renderDestacados(); return; }
     const meta = r.meta || 8, mes = new Date().toLocaleDateString("es-AR", { month: "long" });
     $("#t-top").textContent = `Top de ${mes}`;
     $("#topList").innerHTML = l.map((x) => `<li class="topit${x.pos <= 3 ? " p" + x.pos : ""}">
@@ -1167,7 +1167,7 @@
       <span class="dtn"><b>${esc(x.nombre)}</b>${x.pos <= 3 && premioTopTxt(x.pos) ? `<small class="dtpr">🎁 Gana ${esc(premioTopTxt(x.pos).charAt(0).toLowerCase() + premioTopTxt(x.pos).slice(1))}</small>` : ""}</span>
       ${x.gastado_aprox ? `<span class="dtg">$${Math.round(x.gastado_aprox / 1000).toLocaleString("es-AR")} mil</span>` : ""}</li>`).join("");
     $("#dTopMas").hidden = l.length <= TOPN;
-    $("#dTop").hidden = false; renderDestacados();
+    $("#dTop").hidden = false; $("#lsTop").hidden = PAGE !== "listo"; renderDestacados(); // /listo y /gracias: botón arriba que baja al podio
   }
   /* ---------- /gracias: CTA de la membresía de café (settings.membresias, se vende en el local o por WhatsApp) ---------- */
   function renderMembresiaCta() {
