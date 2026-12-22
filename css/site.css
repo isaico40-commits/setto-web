@@ -1376,8 +1376,8 @@ article.set,article.item,article.prem{cursor:pointer}
   .bcard{padding:18px;gap:12px}
   .bhd h3{font-size:1.25rem}
 }
-/* en /listo la tarjeta de sellos va sola */
-body[data-page="listo"] #club .dmaq,body[data-page="listo"] #club .dtop,body[data-page="listo"] #club .benef-extra{display:none!important}
+/* en /listo y /gracias: tarjeta de sellos y debajo el Top del mes (podio con premios); sin la maquinita */
+body[data-page="listo"] #club .dmaq,body[data-page="listo"] #club .benef-extra{display:none!important}
 body[data-page="listo"] .benef{grid-template-columns:minmax(0,520px);justify-content:center}
 
 /* Top del mes como pop up */
