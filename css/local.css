@@ -169,6 +169,8 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .kp b{font-family:var(--display);font-size:1.45rem;font-weight:400;line-height:1.05}
 .kp small{font-size:.72rem;color:var(--ink-2)}
 @media (max-width:640px){.kp{grid-template-columns:1fr 1fr}}
+@media (min-width:641px){.kp.hoyk{grid-template-columns:repeat(5,1fr)}}
+@media (max-width:640px){.kp.hoyk > div:first-child{grid-column:1/-1}}
 .kp.arcatot{grid-template-columns:1fr 1fr;margin-top:-4px}
 .kp.arcatot > div{border-color:color-mix(in srgb,var(--turquesa) 45%,transparent)}
 .hlist{list-style:none;margin:0;padding:0;display:grid;gap:8px}

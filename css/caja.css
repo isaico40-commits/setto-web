@@ -36,6 +36,18 @@ main.cmain{padding-block:18px 30px}
 .saldo button{justify-self:start;margin-top:4px;border:1.5px solid var(--turquesa);background:none;color:var(--turquesa);border-radius:999px;padding:4px 12px;font-size:.78rem;font-weight:600}
 .saldo.total{grid-column:1/-1;background:var(--turquesa);color:#fff;box-shadow:none;border-color:var(--turquesa);display:flex;align-items:center;justify-content:space-between;padding:12px 16px}
 .saldo.total .k{color:#ffffffcc}
+.saldo.getnet{grid-column:1/-1;box-shadow:none;border-style:dashed}
+.saldo.getnet .k small{font-weight:500}
+.saldo .gb{display:flex;flex-wrap:wrap;gap:8px}
+.saldo .gb .on{background:var(--turquesa);color:#fff}
+.gdias{display:grid;gap:8px}
+.gdia{background:var(--card);border:1.5px solid color-mix(in srgb,var(--turquesa) 30%,transparent);border-radius:14px;padding:10px 12px;display:grid;gap:6px}
+.gdia label{display:flex;align-items:center;gap:10px;font-size:.92rem}
+.gdia label .num{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.gdia input{width:20px;height:20px;flex:none;accent-color:var(--turquesa)}
+.gdia small,.gdia summary{font-size:.78rem;color:var(--ink-2);cursor:pointer}
+.gdia details label{padding:6px 0 0 6px;font-size:.84rem}
+.gdia .gt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .saldo.total .v{font-size:1.5rem;color:#fff}
 
 /* deudas */
@@ -64,6 +76,10 @@ main.cmain{padding-block:18px 30px}
 .bar .tr{height:10px;border-radius:5px;background:var(--bg-2);overflow:hidden}
 .bar .tr i{display:block;height:100%;border-radius:5px;background:var(--turquesa)}
 .bar.in .tr i{background:var(--coral)}
+.medios .bar{width:100%;border:0;background:none;padding:2px 0;font:inherit;font-size:.82rem;text-align:left;color:inherit;cursor:pointer}
+.medios .bar small{display:block;font-size:.7rem;color:var(--ink-2)}
+.flab{flex:none;align-self:center;font-size:.76rem;font-weight:600;color:var(--ink-2);margin-right:2px}
+.medtot{font-size:.88rem;margin:2px 4px 0}
 .bar span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
 
 /* lista de movimientos */

@@ -2274,7 +2274,7 @@
         const o = P.orders.find((x) => x.id === id), nuevo = b.dataset.pagoset;
         if (!o || nuevo === o.pago) { P.editPago = null; drawOrders(); return; }
         b.disabled = true;
-        try { const r = await API.setPago(id, nuevo); o.pago = r.pago; P.editPago = null; drawOrders(); toast(`Pago: ${r.pago}${r.caja ? ` · en la Caja pasó a ${r.cuenta === "efectivo" ? "Efectivo" : "MP"}` : ""}`); }
+        try { const r = await API.setPago(id, nuevo); o.pago = r.pago; P.editPago = null; drawOrders(); toast(`Pago: ${r.pago}${r.caja ? ` · en la Caja pasó a ${{ efectivo: "Efectivo", getnet: "Getnet (a acreditar)" }[r.cuenta] || "MP"}` : ""}`); }
         catch (err) { toast(err.message); b.disabled = false; }
         return;
       }
