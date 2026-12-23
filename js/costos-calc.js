@@ -5,6 +5,8 @@
     (si no había ninguno todavía, el primero), así el margen de un día usa los precios de ese día.
   - Costo por unidad de una receta = suma de ingredientes / (rinde × (1 − merma)).
   - Sets: bebida + mochi de la carta. Box de mochis: la suma de los mochis elegidos.
+  - Productos propios del Local (ids "lp:<uuid>"): costo por unidad cargado a mano (migración 087), también por fecha.
+  - Membresía vendida en el Local: los combos que incluye × el costo de "Cafe + Medialuna".
   Uso: const K = CostosCalc.crear(datos); K.en("2026-11-20").item(item) · K.en(null, { [insumo]: precioPorUnidad }).prod(p, "12 oz")
 */
 (function () {
@@ -15,12 +17,21 @@
   const precioDe = (p, tam) => Number(tam ? p["precio_" + String(tam).slice(0, 2)] : p.precio) || 0;
   const enCarta = (p) => p.activo !== false && ["mochi", "dirty", "especial", "set"].includes(p.categoria);
 
-  // datos = { ins, precios (historial completo de costo_precios), rec (activas), lin, prods }
+  // datos = { ins, precios (historial completo de costo_precios), rec (activas), lin, prods, lcostos (local_costos), lprods (local_productos) }
   function crear(datos) {
     const ins = datos.ins || [], rec = datos.rec || [], lin = datos.lin || [], prods = datos.prods || [];
     const hist = {}; // insumo → precios ordenados de viejo a nuevo
     (datos.precios || []).forEach((p) => (hist[p.insumo_id] = hist[p.insumo_id] || []).push(p));
     Object.values(hist).forEach((l) => l.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : String(a.created_at) < String(b.created_at) ? -1 : 1)));
+    const lhist = {}; // producto del local → costos ordenados de viejo a nuevo
+    (datos.lcostos || []).forEach((c) => (lhist[c.lp_id] = lhist[c.lp_id] || []).push(c));
+    Object.values(lhist).forEach((l) => l.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : String(a.created_at) < String(b.created_at) ? -1 : 1)));
+    const combo = (datos.lprods || []).find((x) => /^caf[eé] \+ medialuna$/i.test(String(x.nombre).trim()));
+    const lpCosto = (id, fecha) => {
+      const l = lhist[id]; if (!l || !l.length) return null;
+      let r = fecha ? l[0] : l[l.length - 1]; if (fecha) for (const c of l) { if (c.fecha <= fecha) r = c; else break; }
+      return Number(r.costo);
+    };
     const insPor = (id) => ins.find((i) => i.id === id);
     const recPor = (id) => rec.find((r) => r.id === id);
     const prodPor = (id) => prods.find((p) => p.id === id);
@@ -75,6 +86,11 @@
       function item(i) {
         const q = Number(i.qty) || 0;
         if (!i || NO_PROD.includes(i.id)) return { cost: 0, ok: true, skip: true };
+        const mem = i.id === "libre" && /^Membres[ií]a .*· (\d+) combos/.exec(i.nombre || "");
+        if (mem || /^lp:/.test(i.id || "")) {
+          const u = mem ? (combo ? lpCosto(combo.id, fecha) : null) : lpCosto(i.id.slice(3), fecha);
+          return u == null ? { cost: null, ok: false } : { cost: u * q * (mem ? +mem[1] : 1), ok: true };
+        }
         const p = prodPor(i.id);
         if (!p) return { cost: null, ok: false };
         let c;
@@ -117,7 +133,7 @@
       });
       return out.sort((x, y) => (x.ahora.fecha < y.ahora.fecha ? 1 : x.ahora.fecha > y.ahora.fecha ? -1 : String(x.ahora.created_at) < String(y.ahora.created_at) ? 1 : -1));
     }
-    return { en, carta, usaInsumo, cambios, insPor, prodPor, hist, precioEn, unidad };
+    return { en, carta, usaInsumo, lpCosto, cambios, insPor, prodPor, hist, precioEn, unidad };
   }
 
   // margen después de cobrar "cobra" por algo que cuesta "costo" (null si no hay datos)
