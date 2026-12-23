@@ -64,10 +64,10 @@ window.CajaCostos = function (K) {
       sb.from("costo_fijos").select("*").eq("activo", true).order("orden").order("created_at"),
       sb.from("caja_movimientos").select("fecha, monto").eq("tipo", "entrada").eq("estado", "activo").gte("fecha", d28.toISOString().slice(0, 10)).limit(5000),
       // para Gráficos → Ganancias: lo que entró y se gastó en los últimos 6 meses
-      sb.from("caja_movimientos").select("fecha, tipo, monto").in("tipo", ["entrada", "gasto"]).eq("estado", "activo").gte("fecha", pm.toISOString().slice(0, 8) + "01").limit(20000),
+      sb.from("caja_movimientos").select("fecha, tipo, monto, comision").in("tipo", ["entrada", "gasto"]).eq("estado", "activo").gte("fecha", pm.toISOString().slice(0, 8) + "01").limit(20000),
     ]);
     C.fijos = fj.error ? null : fj.data || []; C.ventas = vt.error ? [] : vt.data || [];
-    C.movs = mv.error ? null : mv.data || [];
+    C.movs = mv.error ? null : (mv.data || []).flatMap((x) => (Number(x.comision) ? [x, { fecha: x.fecha, tipo: "gasto", monto: x.comision }] : [x])); // las comisiones de cobro son gasto
     C.lug = lug.map((l) => l.nombre);
     C.ins = ins; C.pre = {}; pre.forEach((p) => (C.pre[p.insumo_id] = p));
     C.rec = rec; C.lin = lin; C.prods = prods; C.ok = true; C.err = "";

@@ -812,12 +812,12 @@
       const { data: o, error } = await sb.from("orders").update({ pago }).eq("id", id).neq("status", "cancelado").select("status, caja_mov_id").maybeSingle(); fail(error);
       if (!o) throw new Error("Ese pedido ya no se puede cambiar");
       if (o.status !== "entregado" || !o.caja_mov_id) return { pago, caja: false };
-      const cuenta = /efectivo/i.test(pago) ? "efectivo" : "mp";
       const med = ["efectivo", "tarjeta", "transferencia", "qr"].find((x) => pago.toLowerCase().includes(x)) || null;
       const { data: m, error: e1 } = await sb.from("caja_movimientos").select("cuenta_id, medio").eq("id", o.caja_mov_id).eq("estado", "activo").maybeSingle(); fail(e1);
-      if (!m || (m.cuenta_id === cuenta && m.medio === med)) return { pago, caja: false, cuenta };
-      const { error: e2 } = await sb.from("caja_movimientos").update({ cuenta_id: cuenta, medio: med, editado_por: "Pedidos web" }).eq("id", o.caja_mov_id).eq("estado", "activo"); fail(e2);
-      return { pago, caja: m.cuenta_id !== cuenta, cuenta };
+      if (!m || m.medio === med) return { pago, caja: false };
+      // la cuenta la pone la base según el medio (efectivo, Mercado Pago o Getnet)
+      const { data: n, error: e2 } = await sb.from("caja_movimientos").update({ medio: med, editado_por: "Pedidos web" }).eq("id", o.caja_mov_id).eq("estado", "activo").select("cuenta_id").maybeSingle(); fail(e2);
+      return { pago, caja: !!n && n.cuenta_id !== m.cuenta_id, cuenta: n && n.cuenta_id };
     },
     async usarNumeroWa(id) { const { data, error } = await sb.rpc("usar_numero_wa", { p_id: id }); fail(error); return data; },
     // el cliente abrió WhatsApp para mandar el pedido (migración 029; sin ella, no pasa nada)

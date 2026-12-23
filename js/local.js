@@ -646,12 +646,14 @@
   function vHoy() {
     const act = S.comandas.filter((c) => c.estado !== "anulada");
     const cob = act.filter((c) => c.pagado), sin = act.filter((c) => !c.pagado);
-    const mp = PAGOS.filter(([k]) => k !== "efectivo").map(([k, l]) => [k === "qr" ? "QR" : l, cob.filter((c) => c.pago === l).reduce((a, c) => a + c.total, 0)]).filter((x) => x[1]);
+    // la tarjeta no está en Mercado Pago hasta que Getnet la acredita: va en su propia tarjeta
+    const mp = PAGOS.filter(([k]) => k === "qr" || k === "transferencia").map(([k, l]) => [k === "qr" ? "QR" : l, cob.filter((c) => c.pago === l).reduce((a, c) => a + c.total, 0)]).filter((x) => x[1]);
     const por = (cta) => cob.filter((c) => c.cuenta_id === cta).reduce((a, c) => a + c.total, 0);
     $("#view").innerHTML = `<div class="wrap hoy">
       <h1 class="h1">Hoy en el local</h1>
-      <div class="kp"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
-        <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("mp"))}</b>${mp.map(([l, v]) => `<small class="num">${l} ${money(v)}</small>`).join("")}</div>
+      <div class="kp hoyk"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
+        <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(cob.filter((c) => c.pago !== "Tarjeta" && c.cuenta_id === "mp").reduce((a, c) => a + c.total, 0))}</b>${mp.map(([l, v]) => `<small class="num">${l} ${money(v)}</small>`).join("")}</div>
+        <div><span>Tarjeta</span><b class="num">${money(cob.filter((c) => c.pago === "Tarjeta").reduce((a, c) => a + c.total, 0))}</b><small>Getnet la acredita después</small></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
       ${arcaTotHtml()}
       ${arcaPendHtml()}
