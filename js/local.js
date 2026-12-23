@@ -161,8 +161,34 @@
     if (r.error && /comandas/.test(r.error.message || "")) throw new Error("FALTA_058");
     const prev = new Set(S.comandas.map((c) => c.id)), primera = !S.comandas.length && !S.cargoUnaVez;
     S.comandas = fail(r) || []; S.cargoUnaVez = true;
+    await loadArcaTot();
     const nuevas = S.comandas.filter((c) => c.estado === "barra" && !prev.has(c.id));
     if (!primera && nuevas.length && S.view === "pedidos") { ding(); nuevas.forEach((c) => S.vistas.add(c.id)); }
+  }
+  // Facturado en ARCA (hoy y en el mes): sale del registro de la función, así cuenta solo lo que ARCA aprobó
+  // en el ambiente actual (las pruebas de homologación no se mezclan con las reales). Notas de crédito restan.
+  async function loadArcaTot() {
+    if (!S.arca || S.falta078) { S.arcaTot = null; return; }
+    const amb = S.arca.ambiente || "homo", dia = hoy();
+    const r = await sb.from("arca_log").select("operacion,created_at,detalle").eq("ambiente", amb).eq("ok", true)
+      .in("operacion", ["factura", "nota_credito"]).gte("created_at", `${dia.slice(0, 8)}01T00:00:00-03:00`).limit(5000);
+    if (r.error) { S.arcaTot = null; return; }
+    const fdia = new Intl.DateTimeFormat("en-CA", { timeZone: TZ });
+    const t = { amb, hoy: 0, mes: 0, fHoy: 0, fMes: 0, ncHoy: 0, ncMes: 0 };
+    for (const x of r.data || []) {
+      const m = Number((x.detalle || {}).total) || 0, nc = x.operacion === "nota_credito", esHoy = fdia.format(new Date(x.created_at)) === dia;
+      t.mes += nc ? -m : m; if (nc) t.ncMes++; else t.fMes++;
+      if (esHoy) { t.hoy += nc ? -m : m; if (nc) t.ncHoy++; else t.fHoy++; }
+    }
+    S.arcaTot = t;
+  }
+  function arcaTotHtml() {
+    const t = S.arcaTot;
+    if (!t || (!arcaOn() && !t.fMes)) return "";
+    const n = (f, nc) => `${f} factura${f === 1 ? "" : "s"}${nc ? ` · ${nc} nota${nc === 1 ? "" : "s"} de crédito` : ""}`;
+    const mes = new Intl.DateTimeFormat("es-AR", { timeZone: TZ, month: "long" }).format(new Date());
+    return `<div class="kp arcatot"><div><span>Facturado en ARCA hoy${t.amb === "prod" ? "" : " (prueba)"}</span><b class="num">${money(t.hoy)}</b><small>${n(t.fHoy, t.ncHoy)}</small></div>
+      <div><span>Facturado en ${mes}${t.amb === "prod" ? "" : " (prueba)"}</span><b class="num">${money(t.mes)}</b><small>${n(t.fMes, t.ncMes)}</small></div></div>`;
   }
   let reT;
   function softReload() { clearTimeout(reT); reT = setTimeout(async () => { try { await loadComandas(); render(); } catch (_) {} }, 250); }
@@ -626,6 +652,7 @@
       <div class="kp"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
         <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("mp"))}</b></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
+      ${arcaTotHtml()}
       ${arcaPendHtml()}
       <ul class="hlist">${S.comandas.map((c) => `<li class="${c.estado === "anulada" ? "anul" : ""}"><button data-com="${c.id}">
           <b class="num">#${c.numero}</b><span class="hn">${esc(c.nombre || "Sin nombre")}<small>${hora(c.created_at)} · ${(c.items || []).reduce((a, i) => a + i.qty, 0)} prod. · ${esc(c.registro)}</small></span>
@@ -699,6 +726,7 @@
     const nc = n.factura_estado === "emitida" && n.nc_estado;
     if (err || (nc ? n.nc_estado !== "emitida" : n.factura_estado !== "emitida")) toast(`#${n.numero}: no salió ${nc ? "la nota de crédito" : "la factura"} (${err || n.factura_error || n.nc_error || "sin respuesta"}). Quedó pendiente.`);
     else if (!silencioso) toast(nc ? `#${n.numero}: nota de crédito ${nroCbte(n.factura_pto, n.nc_nro)}` : `#${n.numero}: factura C ${nroCbte(n.factura_pto, n.factura_nro)}`);
+    await loadArcaTot().catch(() => {});
     if ($("#sheet").hidden) render();
     return n;
   }
@@ -804,7 +832,7 @@
     const v = { ...S.arca, ...cambios };
     const r = await sb.from("settings").upsert({ key: "arca", value: v, updated_at: new Date().toISOString() });
     if (r.error) { toast(clean(r.error.message)); return false; }
-    S.arca = v; return true;
+    S.arca = v; if ("ambiente" in cambios) loadArcaTot().catch(() => {}); return true;
   }
 
   /* ---------- sumar a alguien al Setto Club a mano (sin compra) ----------
