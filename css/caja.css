@@ -64,6 +64,10 @@ main.cmain{padding-block:18px 30px}
 .bar .tr{height:10px;border-radius:5px;background:var(--bg-2);overflow:hidden}
 .bar .tr i{display:block;height:100%;border-radius:5px;background:var(--turquesa)}
 .bar.in .tr i{background:var(--coral)}
+.medios .bar{width:100%;border:0;background:none;padding:2px 0;font:inherit;font-size:.82rem;text-align:left;color:inherit;cursor:pointer}
+.medios .bar small{display:block;font-size:.7rem;color:var(--ink-2)}
+.flab{flex:none;align-self:center;font-size:.76rem;font-weight:600;color:var(--ink-2);margin-right:2px}
+.medtot{font-size:.88rem;margin:2px 4px 0}
 .bar span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
 
 /* lista de movimientos */

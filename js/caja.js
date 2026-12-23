@@ -64,12 +64,17 @@
     view: (location.hash.slice(1).split("/")[0] || "inicio"),
     mes: mesDe(hoy()),
     cuentas: [], socios: [], cats: [], saldos: [], deudas: [], movs: [], stock: [], tareas: [], compras: [],
-    f: { tipo: "todos", cuenta: "todas", q: "", anul: false },
+    f: { tipo: "todos", cuenta: "todas", medio: "todos", q: "", anul: false },
     verHechas: false,
     csel: new Set(), clug: localStorage.getItem("setto-caja-lugar") || "", cnuevo: false, cdraft: "",
     r: { modo: "semana", socio: "todos", ref: hoy(), antes: false },
   };
   const cuentaN = (id) => (S.cuentas.find((c) => c.id === id) || {}).nombre || id || "—";
+  /* cómo pagó el cliente: los mismos medios que el Local (migración 086). [id, nombre, corto, cuenta a la que entra] */
+  const MEDIOS = [["efectivo", "Efectivo", "Efectivo", "efectivo"], ["qr", "QR Mercado Pago", "QR", "mp"], ["transferencia", "Transferencia", "Transferencia", "mp"], ["tarjeta", "Tarjeta", "Tarjeta", "mp"]];
+  const SINMEDIO = "Mercado Pago sin detallar";
+  const medioN = (id) => (MEDIOS.find((x) => x[0] === id) || [])[1] || SINMEDIO;
+  const medioCorto = (m) => (m.tipo === "entrada" && (MEDIOS.find((x) => x[0] === m.medio) || [])[2]) || cuentaN(m.cuenta_id);
   const socioN = (id) => (S.socios.find((c) => c.id === id) || {}).nombre || id || "—";
   const movPorId = (id) => S.movs.find((x) => x.id === id) || (S.retiros || []).find((x) => x.id === id) || (S.inv || []).find((x) => x.id === id);
   const catN = (id) => (S.cats.find((c) => c.id === id) || {}).nombre || "Sin categoría";
@@ -108,7 +113,7 @@
     if (m.tipo === "transferencia") return { txt: fmt(m.monto), cls: "", sub: `${cuentaN(m.cuenta_id)} → ${cuentaN(m.cuenta_destino_id)}` };
     if (DEPAGO.includes(m.tipo) && !m.cuenta_id) return { txt: "−" + fmt(m.monto), cls: "neg", sub: `pagó ${quienN(m)}` };
     const d = efectos(m).cuentas[m.cuenta_id] || 0;
-    return { txt: signed(d), cls: d > 0 ? "pos" : d < 0 ? "neg" : "", sub: cuentaN(m.cuenta_id) };
+    return { txt: signed(d), cls: d > 0 ? "pos" : d < 0 ? "neg" : "", sub: medioCorto(m) };
   }
 
   /* ---------- datos ---------- */
@@ -250,7 +255,12 @@
       const o = {}; ms.filter((m) => m.tipo === t).forEach((m) => { const k = m.categoria_id || "_"; o[k] = (o[k] || 0) + Number(m.monto); });
       return Object.entries(o).sort((a, b) => b[1] - a[1]);
     };
-    return { ent: sum("entrada"), gas: sum("gasto"), inv: sum("inversion"), ret: sum("retiro"), aju: sum("ajuste"), n: ms.length, gc: porCat("gasto"), ec: porCat("entrada"), vend: vendidos(ms.filter((m) => m.tipo === "entrada")) };
+    return { ent: sum("entrada"), gas: sum("gasto"), inv: sum("inversion"), ret: sum("retiro"), aju: sum("ajuste"), n: ms.length, gc: porCat("gasto"), ec: porCat("entrada"), em: porMedio(ms), vend: vendidos(ms.filter((m) => m.tipo === "entrada")) };
+  }
+  /* entradas por medio de pago: [[medio, monto, cantidad]], en el orden del Local y "sin detallar" al final */
+  function porMedio(ms) {
+    const es = ms.filter((m) => m.tipo === "entrada" && m.estado === "activo");
+    return MEDIOS.map((x) => x[0]).concat("_").map((k) => { const l = es.filter((m) => (m.medio || "_") === k); return [k, l.reduce((a, m) => a + Number(m.monto), 0), l.length]; }).filter((x) => x[2]);
   }
   function vInicio() {
     const total = S.saldos.reduce((a, s) => a + Number(s.saldo), 0);
@@ -282,6 +292,7 @@
         <div class="kpi res ${res < 0 ? "neg" : ""}"><div class="k">Resultado</div><div class="v num">${money(res)}</div></div>
       </div>
       <p class="kpinote">Los gastos incluyen lo que pagaron los socios de su bolsillo.${st.inv ? ` Inversión: ${fmt(st.inv)} (va aparte, no es gasto).` : ""}${st.ret ? ` Retiros de ganancias: ${fmt(st.ret)}.` : ""}${st.aju ? ` Diferencias por conteo: ${signed(st.aju)}.` : ""}</p>
+      ${st.em.length ? (() => { const mx = Math.max(1, ...st.em.map((x) => x[1])); return `<div class="bars medios"><b style="font-size:.85rem">¿Cómo pagaron?</b>${st.em.map(([k, v, n]) => `<button class="bar in" data-vermedio="${k}"><span>${esc(k === "_" ? SINMEDIO : medioN(k))}<small>${n} ${n === 1 ? "cobro" : "cobros"} · ${Math.round((v / (st.ent || 1)) * 100)}%</small></span><span class="tr"><i style="width:${Math.max(2, (v / mx) * 100)}%"></i></span><span>${fmt(v)}</span></button>`).join("")}<span class="kpinote" style="margin:0">QR, transferencia y tarjeta entran a la cuenta Mercado Pago. Tocá uno para ver sus cobros.</span></div>`; })() : ""}
       ${st.gc.length ? `<div class="bars"><b style="font-size:.85rem">¿En qué se fue?</b>${bars(st.gc, "")}</div>` : ""}
       ${st.ec.length ? `<div class="bars"><b style="font-size:.85rem">¿De dónde entró?</b>${bars(st.ec, "in")}</div>` : ""}
       ${st.vend.length ? (() => { const mx = Math.max(1, ...st.vend.map((x) => x[1].q)); return `<div class="bars"><b style="font-size:.85rem">¿Qué se vendió?</b>${st.vend.slice(0, 8).map(([n, x]) => `<div class="bar in"><span>${esc(n)}</span><span class="tr"><i style="width:${Math.max(2, (x.q / mx) * 100)}%"></i></span><span>${x.q} u.</span></div>`).join("")}<span class="kpinote" style="margin:0">Solo las entradas cargadas con productos. Los pedidos web están en el Dashboard del panel.</span></div>`; })() : ""}
@@ -307,15 +318,19 @@
     else if (f.tipo === "socios") list = list.filter((m) => ["aporte", "devolucion", "retiro"].includes(m.tipo) || (DEPAGO.includes(m.tipo) && (m.socio_id || m.persona)));
     else if (f.tipo !== "todos") list = list.filter((m) => m.tipo === f.tipo);
     if (f.cuenta !== "todas") list = list.filter((m) => m.cuenta_id === f.cuenta || m.cuenta_destino_id === f.cuenta);
-    if (q) list = list.filter((m) => (m.detalle + " " + catN(m.categoria_id) + " " + m.registro + " " + (quienN(m) || "") + " " + m.monto).toLowerCase().includes(q));
+    if (f.medio !== "todos") list = list.filter((m) => m.tipo === "entrada" && (m.medio || "_") === f.medio);
+    const hayMedio = porMedio(S.movs.filter((m) => mesDe(m.fecha) === S.mes)).map((x) => x[0]);
+    if (q) list = list.filter((m) => ((m.tipo === "entrada" ? medioN(m.medio) + " " : "") + m.detalle + " " + catN(m.categoria_id) + " " + m.registro + " " + (quienN(m) || "") + " " + m.monto).toLowerCase().includes(q));
     const days = {}; list.forEach((m) => (days[m.fecha] = days[m.fecha] || []).push(m));
     const sinCat = S.movs.filter((m) => m.estado === "activo" && ["entrada", "gasto"].includes(m.tipo) && !m.categoria_id && mesDe(m.fecha) === S.mes).length;
     const chip = (k, v, l) => `<button class="chip" data-f="${k}" data-v="${v}" aria-pressed="${S.f[k] === v}">${l}</button>`;
     $("#view").innerHTML = `
       <h1 class="h1" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Movimientos <span class="mesnav" style="margin-left:auto;font-family:var(--texto);font-size:1rem"><button data-mes="-1" aria-label="Mes anterior">‹</button><b>${esc(mesNombre(S.mes))}</b><button data-mes="1" aria-label="Mes siguiente">›</button></span></h1>
-      <input class="search" id="mq" placeholder="Buscar detalle, monto, categoría o persona" value="${esc(f.q)}">
+      <input class="search" id="mq" placeholder="Buscar detalle, monto, categoría, pago o persona" value="${esc(f.q)}">
       <div class="filters">${chip("tipo", "todos", "Todos")}${chip("tipo", "entrada", "Entradas")}${chip("tipo", "gasto", "Gastos")}${chip("tipo", "inversion", "Inversión")}${chip("tipo", "socios", "Socios")}${chip("tipo", "transferencia", "Transferencias")}${chip("tipo", "ajuste", "Conteos")}${sinCat ? chip("tipo", "sincat", `Sin categoría (${sinCat})`) : ""}</div>
       <div class="filters">${chip("cuenta", "todas", "Todas las cuentas")}${S.cuentas.map((c) => chip("cuenta", c.id, esc(c.nombre))).join("")}<button class="chip" data-anul aria-pressed="${f.anul}">Ver anulados</button></div>
+      ${hayMedio.length || f.medio !== "todos" ? `<div class="filters" role="group" aria-label="Cómo pagaron"><span class="flab">Cómo pagaron</span>${chip("medio", "todos", "Todos")}${MEDIOS.map(([k, , c]) => chip("medio", k, c)).join("")}${hayMedio.includes("_") || f.medio === "_" ? chip("medio", "_", "Sin detallar") : ""}</div>` : ""}
+      ${f.medio !== "todos" && list.length ? (() => { const v = list.filter((m) => m.estado === "activo"); return `<p class="medtot">${esc(f.medio === "_" ? SINMEDIO : medioN(f.medio))}: <b class="num">${fmt(v.reduce((a, m) => a + Number(m.monto), 0))}</b> en ${v.length} ${v.length === 1 ? "cobro" : "cobros"}</p>`; })() : ""}
       ${Object.keys(days).length ? Object.entries(days).map(([d, ms]) => {
         const net = ms.filter((m) => m.estado === "activo").reduce((a, m) => a + Object.values(efectos(m).cuentas).reduce((x, y) => x + y, 0), 0);
         return `<div class="day"><div class="dayh"><span>${esc(diaNombre(d))}</span><span class="num">${net ? signed(net) : ""}</span></div><div class="movs">${ms.map(movRow).join("")}</div></div>`;
@@ -324,11 +339,11 @@
   }
   function csvMes() {
     const rows = S.movs.filter((m) => mesDe(m.fecha) === S.mes).slice().reverse();
-    const head = ["Fecha", "Tipo", "Detalle", "Categoría", "Monto", "Cuenta", "Cuenta destino", "Socio", "Efecto en caja", "Cargó", "Estado", "Motivo anulación", "Productos"];
+    const head = ["Fecha", "Tipo", "Detalle", "Categoría", "Monto", "Cómo pagó", "Cuenta", "Cuenta destino", "Socio", "Efecto en caja", "Cargó", "Estado", "Motivo anulación", "Productos"];
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [head.map(q).join(";")].concat(rows.map((m) => {
       const ef = Object.values(efectos(m).cuentas).reduce((a, b) => a + b, 0);
-      return [m.fecha, TIPOS[m.tipo].l, m.detalle, CONCAT.includes(m.tipo) ? catN(m.categoria_id) : "", String(m.monto).replace(".", ","), m.cuenta_id ? cuentaN(m.cuenta_id) : "", m.cuenta_destino_id ? cuentaN(m.cuenta_destino_id) : "", m.socio_id ? socioN(m.socio_id) : "", String(ef).replace(".", ","), m.registro, m.estado, m.anulado_motivo || "", (m.items || []).map(lineaTxt).join(" + ")].map(q).join(";");
+      return [m.fecha, TIPOS[m.tipo].l, m.detalle, CONCAT.includes(m.tipo) ? catN(m.categoria_id) : "", String(m.monto).replace(".", ","), m.tipo === "entrada" ? medioN(m.medio) : "", m.cuenta_id ? cuentaN(m.cuenta_id) : "", m.cuenta_destino_id ? cuentaN(m.cuenta_destino_id) : "", m.socio_id ? socioN(m.socio_id) : "", String(ef).replace(".", ","), m.registro, m.estado, m.anulado_motivo || "", (m.items || []).map(lineaTxt).join(" + ")].map(q).join(";");
     }));
     const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `setto-caja-${S.mes}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -547,7 +562,7 @@
   /* --- cargar / editar movimiento --- */
   function movForm(pre = {}, editId = null, onSaved = null) {
     if (!needMe()) return;
-    const D = Object.assign({ tipo: "entrada", monto: "", detalle: "", cuenta_id: S.cuentas[0] && S.cuentas[0].id, cuenta_destino_id: null, socio_id: null, categoria_id: null, fecha: hoy(), pagador: "caja", persona: "", esPersona: false, pnueva: false }, pre);
+    const D = Object.assign({ tipo: "entrada", monto: "", detalle: "", cuenta_id: S.cuentas[0] && S.cuentas[0].id, cuenta_destino_id: null, medio: null, socio_id: null, categoria_id: null, fecha: hoy(), pagador: "caja", persona: "", esPersona: false, pnueva: false }, pre);
     if (DEPAGO.includes(D.tipo) && D.socio_id && !D.cuenta_id) D.pagador = D.socio_id;
     if (D.persona) { D.esPersona = true; if (D.tipo === "inversion") D.pagador = "persona"; if (!personas().some((x) => persKey(x.nombre) === persKey(D.persona))) D.pnueva = true; }
     /* otra persona (no socio): solo en compras de inversión, aportes y devoluciones */
@@ -605,7 +620,7 @@
       const ctas = S.cuentas.filter((c) => c.activa).map((c) => [c.id, c.nombre]);
       const socs = S.socios.filter((s) => s.activo).map((s) => [s.id, s.nombre]);
       let campos = "";
-      if (t === "entrada") campos = `<div class="fl"><span>¿A dónde entró?</span>${cChips("cuenta_id", D.cuenta_id, ctas)}</div>`;
+      if (t === "entrada") campos = `<div class="fl"><span>¿Cómo pagó?</span>${cChips("medio", D.medio, MEDIOS.filter((x) => ctas.some((c) => c[0] === x[3])))}${editId && !D.medio ? `<p class="hintp">Está en Mercado Pago sin detallar. Elegí cómo pagó para identificarlo.</p>` : ""}</div>`;
       /* chips de otras personas ya anotadas + "Otra persona" (escribe el nombre) */
       const pOn = usaPers(), known = personas().map((x) => x.nombre);
       const persChips = () => known.map((n) => `<button type="button" class="chip pchip" data-set="quien" data-v="p:${esc(n)}" aria-pressed="${pOn && !D.pnueva && persKey(D.persona) === persKey(n)}">${esc(n)}</button>`).join("")
@@ -649,6 +664,7 @@
       const m = Object.assign({}, D, { monto: v });
       if (DEPAGO.includes(t)) { if (D.pagador === "caja") m.socio_id = null; else { m.cuenta_id = null; m.socio_id = D.pagador; } }
       if (t === "entrada" || t === "ajuste") m.socio_id = null;
+      if (t === "entrada" && !D.medio && !editId) m.cuenta_id = null;
       let pl = null;
       if (usaPers()) {
         const nom = nomPers(), so = nom && socioPorNombre(nom);
@@ -694,6 +710,7 @@
       else if (k === "tipo") { if (v !== D.tipo) D.categoria_id = null; D.tipo = v; if (D.pagador === "persona" && v !== "inversion") D.pagador = "caja"; if (v === "transferencia" && (!D.cuenta_destino_id || D.cuenta_destino_id === D.cuenta_id)) D.cuenta_destino_id = (S.cuentas.find((c) => c.id !== D.cuenta_id) || {}).id; }
       else if (k === "pagador") { D.esPersona = false; if (v.startsWith("caja:")) { D.pagador = "caja"; D.cuenta_id = v.slice(5); } else D.pagador = v; }
       else if (["verItems", "usarSuma", "vadd", "vq", "vsize", "vmochi", "vmclr"].includes(k)) vendOp(k, v);
+      else if (k === "medio") { D.medio = v; D.cuenta_id = MEDIOS.find((x) => x[0] === v)[3]; }
       else { D[k] = D[k] === v && k === "categoria_id" ? null : v; if (k === "socio_id") D.esPersona = false; }
       draw(sh);
     };
@@ -709,7 +726,7 @@
       const btn = sh.querySelector('button[type="submit"]'), er = sh.querySelector("#ferr");
       const v = parseMoney(D.monto);
       const row = { fecha: D.fecha || hoy(), tipo: D.tipo, detalle: (D.detalle || "").trim(), monto: v, categoria_id: CONCAT.includes(D.tipo) ? D.categoria_id : null, cuenta_id: null, cuenta_destino_id: null, socio_id: null };
-      if (D.tipo === "entrada") row.cuenta_id = D.cuenta_id;
+      if (D.tipo === "entrada") { row.medio = D.medio; row.cuenta_id = D.medio ? MEDIOS.find((x) => x[0] === D.medio)[3] : D.cuenta_id; }
       if (DEPAGO.includes(D.tipo)) { if (D.pagador === "caja") row.cuenta_id = D.cuenta_id; else if (!usaPers()) row.socio_id = D.pagador; }
       if (["aporte", "devolucion", "retiro"].includes(D.tipo)) { row.cuenta_id = D.cuenta_id; row.socio_id = usaPers() ? null : D.socio_id; }
       /* otra persona: si escribieron el nombre de un socio, va como socio */
@@ -721,7 +738,7 @@
       const its = D.tipo === "entrada" && D.items.length ? D.items.map((l) => Object.assign({ id: l.id, nombre: l.nombre, size: l.size || null, qty: l.qty, precio: Number(l.precio) || 0 }, l.mochis ? { mochis: l.mochis.slice() } : {})) : null;
       if (its || (pre.items && pre.items.length)) row.items = its;
       const box = (its || []).find((l) => l.mochis && l.mochis.length !== ((prodPor(l.id) || {}).promo_cant || 5));
-      const msg = !(v > 0) ? "Poné un monto" : usaPers() && !nom ? "Escribí el nombre de quién puso la plata" : ["aporte", "devolucion", "retiro"].includes(D.tipo) && !row.socio_id && !row.persona ? (D.tipo === "retiro" ? "Elegí el socio" : "Elegí quién") : D.tipo === "transferencia" && row.cuenta_id === row.cuenta_destino_id ? "Elegí cuentas distintas" : CONCAT.includes(D.tipo) && !row.detalle ? "Escribí un detalle corto" : D.tipo === "inversion" && !row.categoria_id ? "Elegí en qué se invirtió" : box ? `Elegí los ${(prodPor(box.id) || {}).promo_cant || 5} sabores de ${box.nombre}` : null;
+      const msg = !(v > 0) ? "Poné un monto" : usaPers() && !nom ? "Escribí el nombre de quién puso la plata" : ["aporte", "devolucion", "retiro"].includes(D.tipo) && !row.socio_id && !row.persona ? (D.tipo === "retiro" ? "Elegí el socio" : "Elegí quién") : D.tipo === "transferencia" && row.cuenta_id === row.cuenta_destino_id ? "Elegí cuentas distintas" : CONCAT.includes(D.tipo) && !row.detalle ? "Escribí un detalle corto" : D.tipo === "entrada" && !D.medio && !editId ? "Elegí cómo pagó" : D.tipo === "inversion" && !row.categoria_id ? "Elegí en qué se invirtió" : box ? `Elegí los ${(prodPor(box.id) || {}).promo_cant || 5} sabores de ${box.nombre}` : null;
       if (msg) { er.textContent = msg; er.hidden = false; return; }
       btn.disabled = true;
       try {
@@ -735,7 +752,7 @@
         if (mesDe(row.fecha) !== S.mes && !editId) S.mes = mesDe(row.fecha);
         if (S.view === "retiros" && row.tipo === "retiro") S.r.ref = row.fecha;
         await loadAll(); render();
-      } catch (err) { er.textContent = /persona/.test(err.message) ? "Para anotar a otras personas falta correr la migración 075 en el SQL Editor de Supabase." : /items/.test(err.message) ? "Falta instalar en la base la carga por productos (migración 048)." : /tipo_check|caja_mov_forma/.test(err.message) && D.tipo === "inversion" ? "Falta instalar la inversión en la base (migración 069)." : err.message; er.hidden = false; btn.disabled = false; }
+      } catch (err) { er.textContent = /'medio'|\.medio/.test(err.message) ? "Falta correr la migración 086 en el SQL Editor de Supabase." : /persona/.test(err.message) ? "Para anotar a otras personas falta correr la migración 075 en el SQL Editor de Supabase." : /items/.test(err.message) ? "Falta instalar en la base la carga por productos (migración 048)." : /tipo_check|caja_mov_forma/.test(err.message) && D.tipo === "inversion" ? "Falta instalar la inversión en la base (migración 069)." : err.message; er.hidden = false; btn.disabled = false; }
     };
   }
 
@@ -743,7 +760,7 @@
   async function movDetail(id) {
     const m = movPorId(id); if (!m) return;
     const t = TIPOS[m.tipo], an = m.estado === "anulado", im = impacto(m);
-    const rows = [["Tipo", t.l], ["Fecha", diaNombre(m.fecha) + (m.fecha !== hoy() ? "" : "")], m.cuenta_id ? ["Cuenta", cuentaN(m.cuenta_id) + (m.cuenta_destino_id ? " → " + cuentaN(m.cuenta_destino_id) : "")] : null,
+    const rows = [["Tipo", t.l], ["Fecha", diaNombre(m.fecha) + (m.fecha !== hoy() ? "" : "")], m.tipo === "entrada" ? ["Cómo pagó", medioN(m.medio)] : null, m.cuenta_id ? ["Cuenta", cuentaN(m.cuenta_id) + (m.cuenta_destino_id ? " → " + cuentaN(m.cuenta_destino_id) : "")] : null,
       quienN(m) ? [DEPAGO.includes(m.tipo) ? "Pagó" : m.tipo === "aporte" ? "Puso la plata" : m.tipo === "devolucion" ? "Se le devolvió a" : "Socio", quienN(m) + (m.persona ? " (no es socio)" : "")] : null, CONCAT.includes(m.tipo) ? ["Categoría", catN(m.categoria_id)] : null,
       ["Cargó", `${m.registro} · ${cuando(m.created_at)}`], an ? ["Anulado", `${m.anulado_por || ""}${m.anulado_at ? " · " + cuando(m.anulado_at) : ""}${m.anulado_motivo ? " · " + m.anulado_motivo : ""}`] : null].filter(Boolean);
     openSheet(`<div class="sh"><h3>${esc(m.detalle || t.l)}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
@@ -764,6 +781,7 @@
           if (a.detalle !== d.detalle) cambios.push(`detalle "${esc(a.detalle)}" → "${esc(d.detalle)}"`);
           if (a.fecha !== d.fecha) cambios.push(`fecha ${a.fecha} → ${d.fecha}`);
           if (a.cuenta_id !== d.cuenta_id || a.socio_id !== d.socio_id || a.cuenta_destino_id !== d.cuenta_destino_id) cambios.push("cuenta o socio");
+          if ((a.medio || null) !== (d.medio || null) && d.tipo === "entrada") cambios.push(`pago ${esc(medioN(a.medio))} → ${esc(medioN(d.medio))}`);
           if ((a.persona || null) !== (d.persona || null)) cambios.push(`quién puso → ${esc(d.persona || socioN(d.socio_id))}`);
           if (a.categoria_id !== d.categoria_id) cambios.push(`categoría → ${esc(catN(d.categoria_id))}`);
           if (a.tipo !== d.tipo) cambios.push(`tipo → ${TIPOS[d.tipo].l}`);
@@ -1301,10 +1319,11 @@
     if (d.devolver) { const dd = S.deudas.find((x) => x.id === d.devolver); return movForm({ tipo: "devolucion", socio_id: d.devolver, monto: String(Number(dd.le_debemos)).replace(".", ","), detalle: "Devolución a " + dd.nombre }); }
     if (d.pdev) { const x = personas().find((y) => y.nombre === d.pdev); return movForm({ tipo: "devolucion", persona: d.pdev, monto: x ? String(x.debe).replace(".", ",") : "", detalle: "Devolución a " + d.pdev }); }
     if (d.mov) return movDetail(d.mov);
-    if (d.edit) { const m = movPorId(d.edit); closeSheet(); return movForm({ tipo: m.tipo, monto: String(Number(m.monto)).replace(".", ","), detalle: m.detalle, cuenta_id: m.cuenta_id || (S.cuentas[0] || {}).id, cuenta_destino_id: m.cuenta_destino_id, socio_id: m.socio_id, persona: m.persona || "", categoria_id: m.categoria_id, fecha: m.fecha, pagador: DEPAGO.includes(m.tipo) && m.socio_id ? m.socio_id : "caja", items: m.items, _touched: true }, m.id); }
-    if (d.dup) { const m = movPorId(d.dup); closeSheet(); return movForm({ tipo: m.tipo, monto: String(Number(m.monto)).replace(".", ","), detalle: m.detalle, cuenta_id: m.cuenta_id || (S.cuentas[0] || {}).id, cuenta_destino_id: m.cuenta_destino_id, socio_id: m.socio_id, persona: m.persona || "", categoria_id: m.categoria_id, pagador: DEPAGO.includes(m.tipo) && m.socio_id ? m.socio_id : "caja", items: m.items }); }
+    if (d.edit) { const m = movPorId(d.edit); closeSheet(); return movForm({ tipo: m.tipo, monto: String(Number(m.monto)).replace(".", ","), detalle: m.detalle, cuenta_id: m.cuenta_id || (S.cuentas[0] || {}).id, cuenta_destino_id: m.cuenta_destino_id, medio: m.medio, socio_id: m.socio_id, persona: m.persona || "", categoria_id: m.categoria_id, fecha: m.fecha, pagador: DEPAGO.includes(m.tipo) && m.socio_id ? m.socio_id : "caja", items: m.items, _touched: true }, m.id); }
+    if (d.dup) { const m = movPorId(d.dup); closeSheet(); return movForm({ tipo: m.tipo, monto: String(Number(m.monto)).replace(".", ","), detalle: m.detalle, cuenta_id: m.cuenta_id || (S.cuentas[0] || {}).id, cuenta_destino_id: m.cuenta_destino_id, medio: m.medio, socio_id: m.socio_id, persona: m.persona || "", categoria_id: m.categoria_id, pagador: DEPAGO.includes(m.tipo) && m.socio_id ? m.socio_id : "caja", items: m.items }); }
     if (d.anular) { closeSheet(); return anularSheet(d.anular); }
-    if (d.f) { S.f[d.f] = d.v; return render(); }
+    if (d.f) { S.f[d.f] = d.v; if (d.f === "medio" && d.v !== "todos") { S.f.cuenta = "todas"; S.f.tipo = "todos"; } if (["cuenta", "tipo"].includes(d.f)) S.f.medio = "todos"; return render(); }
+    if (d.vermedio) { Object.assign(S.f, { medio: d.vermedio, tipo: "todos", cuenta: "todas", q: "" }); return go("movs"); }
     if (d.rf) { S.r[d.rf] = d.v; return render(); }
     if (d.rper) { const k = perMov(perDe(S.r.ref, S.r.modo), S.r.modo, +d.rper); S.r.ref = S.r.modo === "mes" ? k + "-01" : k; return render(); }
     if (d.rir) { S.r.ref = S.r.modo === "mes" ? d.rir + "-01" : d.rir; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }

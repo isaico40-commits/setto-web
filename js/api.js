@@ -806,15 +806,18 @@
     // pagado o no: dato interno del equipo (migración 044)
     async marcarPagado(id, pagado) { const { data, error } = await sb.rpc("marcar_pagado", { p_id: id, p_pagado: !!pagado }); if (error && /marcar_pagado|function/i.test(error.message || "")) throw new Error("Falta activar “pagado” en Supabase (migración 044)"); fail(error); return data; },
     // corregir la forma de pago (llegó como tarjeta y pagaron por transferencia, etc.). Si ya estaba entregado,
-    // el cobro de la Caja pasa a la cuenta que corresponde (efectivo o MP), igual que lo carga el trigger pedido_a_caja.
+    // el cobro de la Caja pasa a la cuenta y al medio que corresponden, igual que lo carga el trigger pedido_a_caja (086).
     async setPago(id, pago) {
       pago = String(pago).trim().slice(0, 60);
       const { data: o, error } = await sb.from("orders").update({ pago }).eq("id", id).neq("status", "cancelado").select("status, caja_mov_id").maybeSingle(); fail(error);
       if (!o) throw new Error("Ese pedido ya no se puede cambiar");
       if (o.status !== "entregado" || !o.caja_mov_id) return { pago, caja: false };
       const cuenta = /efectivo/i.test(pago) ? "efectivo" : "mp";
-      const { data: m, error: e2 } = await sb.from("caja_movimientos").update({ cuenta_id: cuenta, editado_por: "Pedidos web" }).eq("id", o.caja_mov_id).eq("estado", "activo").neq("cuenta_id", cuenta).select("id"); fail(e2);
-      return { pago, caja: !!(m && m.length), cuenta };
+      const med = ["efectivo", "tarjeta", "transferencia", "qr"].find((x) => pago.toLowerCase().includes(x)) || null;
+      const { data: m, error: e1 } = await sb.from("caja_movimientos").select("cuenta_id, medio").eq("id", o.caja_mov_id).eq("estado", "activo").maybeSingle(); fail(e1);
+      if (!m || (m.cuenta_id === cuenta && m.medio === med)) return { pago, caja: false, cuenta };
+      const { error: e2 } = await sb.from("caja_movimientos").update({ cuenta_id: cuenta, medio: med, editado_por: "Pedidos web" }).eq("id", o.caja_mov_id).eq("estado", "activo"); fail(e2);
+      return { pago, caja: m.cuenta_id !== cuenta, cuenta };
     },
     async usarNumeroWa(id) { const { data, error } = await sb.rpc("usar_numero_wa", { p_id: id }); fail(error); return data; },
     // el cliente abrió WhatsApp para mandar el pedido (migración 029; sin ella, no pasa nada)

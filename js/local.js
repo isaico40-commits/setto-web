@@ -646,11 +646,12 @@
   function vHoy() {
     const act = S.comandas.filter((c) => c.estado !== "anulada");
     const cob = act.filter((c) => c.pagado), sin = act.filter((c) => !c.pagado);
+    const mp = PAGOS.filter(([k]) => k !== "efectivo").map(([k, l]) => [k === "qr" ? "QR" : l, cob.filter((c) => c.pago === l).reduce((a, c) => a + c.total, 0)]).filter((x) => x[1]);
     const por = (cta) => cob.filter((c) => c.cuenta_id === cta).reduce((a, c) => a + c.total, 0);
     $("#view").innerHTML = `<div class="wrap hoy">
       <h1 class="h1">Hoy en el local</h1>
       <div class="kp"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
-        <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("mp"))}</b></div>
+        <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("mp"))}</b>${mp.map(([l, v]) => `<small class="num">${l} ${money(v)}</small>`).join("")}</div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
       ${arcaTotHtml()}
       ${arcaPendHtml()}
@@ -748,7 +749,7 @@
   function cambiarPagoSheet(id) {
     const c = S.comandas.find((x) => x.id === id); if (!c) return;
     openSheet(`<div class="sh"><h3>#${c.numero} · ¿Cómo pagó?</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
-      <p class="muted">Ahora figura: ${esc(c.pago || "—")}. Si cambia de efectivo a Mercado Pago (o al revés), la entrada se mueve de cuenta en la Caja.</p>
+      <p class="muted">Ahora figura: ${esc(c.pago || "—")}. El cambio también se corrige en la Caja.</p>
       <div class="pagos">${PAGOS.map(([k, l]) => `<button data-cpago="${c.id}:${k}" aria-pressed="${l === c.pago}">${l}</button>`).join("")}</div>`);
   }
 
