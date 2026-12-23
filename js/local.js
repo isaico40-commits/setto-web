@@ -12,6 +12,9 @@
     (mismas reglas que la web); si se anula, lo descuenta. El premio se canjea a mano con "Canjear" (redeem_reward).
   - Ticket del cliente con QR (migración 066): abre /gracias?local=<código> (antes /listo, sigue andando) para dejar la reseña de esa compra;
     si es la primera compra de ese celular, la base regala 1 sello (mismas reglas que la web).
+  - Ganancia del día (en Hoy): bruto cobrado − mercadería y packaging (recetas y costos del local, js/costos-calc.js, con los
+    precios de ese día) − comisiones de cobro = neta; menos los fijos del día (mes ÷ 30) = lo que queda. Lo que no tiene costo
+    cargado se estima con el % de costo del resto y se avisa. Solo cuenta comandas cobradas del Local.
 */
 (function () {
   const cfg = window.SETTO_CONFIG || {};
@@ -57,6 +60,7 @@
     tel: "", card: null, wa: false, falta065: false, // Club: celular de la comanda que se está tickeando y su tarjeta
     sending: false, vistas: new Set(), club: {},
     arca: null, falta078: false, // factura electrónica (settings.arca, migración 078)
+    ganDet: Object.assign({ todo: true, prods: false, dias: false }, ls.get("setto-local-gan", {})), // qué partes de la ganancia están abiertas
     print: Object.assign({ auto: false, cliente: false, ancho: 80 }, ls.get("setto-local-print", {})),
   };
   const guardarTicket = () => ls.set("setto-local-ticket", S.ticket);
@@ -189,6 +193,89 @@
     const mes = new Intl.DateTimeFormat("es-AR", { timeZone: TZ, month: "long" }).format(new Date());
     return `<div class="kp arcatot"><div><span>Facturado en ARCA hoy${t.amb === "prod" ? "" : " (prueba)"}</span><b class="num">${money(t.hoy)}</b><small>${n(t.fHoy, t.ncHoy)}</small></div>
       <div><span>Facturado en ${mes}${t.amb === "prod" ? "" : " (prueba)"}</span><b class="num">${money(t.mes)}</b><small>${n(t.fMes, t.ncMes)}</small></div></div>`;
+  }
+  /* ---------- ganancia del día y promedio ---------- */
+  const G = { ok: false, err: "", loading: null, at: 0 };
+  const DIAS_PROM = 30;
+  const restaDias = (k, n) => { const [y, m, d] = k.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d - n, 12)).toISOString().slice(0, 10); };
+  function loadGan(force) {
+    if (G.loading) return G.loading;
+    if (!force && G.ok && G.dia === hoy() && Date.now() - G.at < 60000) return Promise.resolve();
+    G.loading = (async () => {
+      const dia = hoy(), T = (t, c) => sb.from(t).select(c);
+      const r = await Promise.all([
+        T("costo_insumos", "id, nombre"), T("costo_precios", "id, insumo_id, precio, paquete, fecha, created_at").order("fecha", { ascending: false }).limit(5000),
+        T("costo_recetas", "*").eq("activo", true), T("costo_receta_lineas", "*").limit(5000),
+        T("products", "id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,activo"),
+        T("costo_fijos", "monto").eq("activo", true), T("caja_medios", "id, comision_pct"), T("local_costos", "lp_id, costo, fecha, created_at").limit(5000), T("local_productos", "id, nombre"),
+      ]);
+      const [ins, precios, rec, lin, prods] = r.slice(0, 5).map(fail), [fj, med, lc, lp] = r.slice(5).map((x) => (x.error ? [] : x.data || []));
+      // comandas de los días anteriores, de a 1000 (tope de la API)
+      const prev = [];
+      for (let i = 0; ; i += 1000) {
+        const x = fail(await T("comandas", "id, dia, items, subtotal, total, pago, pagado, estado").eq("pagado", true).neq("estado", "anulada").gte("dia", restaDias(dia, DIAS_PROM)).lt("dia", dia).order("created_at").order("id").range(i, i + 999));
+        prev.push(...x); if (x.length < 1000) break;
+      }
+      G.K = CostosCalc.crear({ ins, precios, rec, lin, prods, lcostos: lc, lprods: lp });
+      G.fijos = fj.reduce((a, f) => a + (Number(f.monto) || 0), 0) / 30;
+      G.com = Object.fromEntries(med.map((m) => [m.id, Number(m.comision_pct) || 0]));
+      G.prev = prev; G.dia = dia; G.ok = true; G.err = ""; G.at = Date.now();
+    })().catch((e) => { G.err = e.message; }).finally(() => { G.loading = null; if (S.view === "hoy" && $("#sheet").hidden) vHoy(); });
+    return G.loading;
+  }
+  // cuenta de un conjunto de comandas cobradas. pctDef: % de costo para estimar si nada del día tiene costo.
+  function cuenta(cs, pctDef) {
+    const A = { n: 0, bruto: 0, con: 0, cost: 0, sin: 0, com: 0, prods: {}, faltan: {} };
+    cs.forEach((c) => {
+      if (!c.pagado || c.estado === "anulada") return;
+      const total = Number(c.total) || 0, items = c.items || [], sub = items.reduce((a, i) => a + (Number(i.subtotal) || 0), 0), f = sub > 0 ? total / sub : 0; // el descuento se reparte entre los productos
+      const medio = (PAGOS.find(([, l]) => l === c.pago) || [])[0], calc = G.K.en(c.dia);
+      A.n++; A.bruto += total; A.com += (total * (G.com[medio] || 0)) / 100;
+      items.forEach((i) => {
+        const v = (Number(i.subtotal) || 0) * f, r = calc.item(i), nom = i.nombre + (i.size ? " " + i.size : ""), x = A.prods[nom] || (A.prods[nom] = { q: 0, v: 0, c: 0, ok: true });
+        x.q += Number(i.qty) || 0; x.v += v;
+        if (r.ok) { A.con += v; A.cost += r.cost; x.c += r.cost; } else { A.sin += v; x.ok = false; A.faltan[i.nombre] = (A.faltan[i.nombre] || 0) + (Number(i.qty) || 0); }
+      });
+    });
+    A.pct = A.con > 0 ? A.cost / A.con : pctDef != null ? pctDef : null;
+    A.merc = A.sin > 0 ? (A.pct == null ? null : A.cost + A.sin * A.pct) : A.cost;
+    A.neta = A.merc == null ? null : A.bruto - A.merc - A.com;
+    return A;
+  }
+  const pctT = (v, t) => (v == null || !(t > 0) ? "" : (v > 0 && v / t < 0.01 ? "&lt;1%" : Math.round((v / t) * 100) + "%").replace("-", "−"));
+  function gananciaHtml() {
+    if (!G.ok) return G.err ? `<p class="muted">No pude calcular la ganancia: ${esc(G.err)} <button class="linkbtn" data-ganre>Reintentar</button></p>` : `<p class="muted">Calculando la ganancia…</p>`;
+    const tot = cuenta(G.prev), dias = {}; G.prev.forEach((c) => (dias[c.dia] = dias[c.dia] || []).push(c));
+    const D = Object.keys(dias).sort().reverse().map((k) => ({ k, a: cuenta(dias[k], tot.pct) }));
+    const A = cuenta(S.comandas, tot.pct), est = A.sin > 0, F = G.fijos, final = A.neta == null ? null : A.neta - F;
+    const m = (v) => (v == null ? "—" : money(v)), menos = (v) => (v == null ? "—" : v > 0 ? "−" + money(v) : money(0));
+    const fila = (cls, t, sub, v, p) => `<div class="gr ${cls}"><span>${t}${sub ? `<small>${sub}</small>` : ""}</span><b class="num">${v}</b><i class="num">${p}</i></div>`;
+    const w = (v) => (A.bruto > 0 && v > 0 ? Math.min(100, (v / A.bruto) * 100) : 0).toFixed(1) + "%";
+    const queda = final != null && final > 0 ? final : 0, fijBar = A.neta == null ? 0 : Math.max(0, Math.min(F, A.neta));
+    const faltan = Object.entries(A.faltan).sort((a, b) => b[1] - a[1]).map(([n, q]) => `${n}${q > 1 ? " ×" + q : ""}`);
+    const prods = Object.entries(A.prods).sort((a, b) => b[1].v - a[1].v);
+    // promedio por día con ventas; los fijos corren también los días cerrados, así que se reparten entre los días abiertos
+    let prom = "";
+    if (D.length) {
+      const ult = D[0].k, pri = D[D.length - 1].k, corridos = Math.max(1, Math.round((Date.parse(hoy()) - Date.parse(pri)) / 864e5)), nd = D.length;
+      const conN = D.filter((x) => x.a.neta != null), pn = conN.length ? conN.reduce((a, x) => a + x.a.neta, 0) / conN.length : null, pf = pn == null ? null : pn - (F * corridos) / nd;
+      const nomD = (k) => new Date(k + "T12:00:00").toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "numeric" });
+      prom = `<div class="gprom"><h3>Promedio por día <small>${nd} día${nd === 1 ? "" : "s"} con ventas, del ${nomD(pri)} al ${nomD(ult)}, sin contar hoy</small></h3>
+        <div class="gp3"><div><span>Bruto</span><b class="num">${m(tot.bruto / nd)}</b></div><div><span>Ganancia neta${tot.sin > 0 ? "*" : ""}</span><b class="num">${m(pn)}</b><small>${pctT(pn, tot.bruto / nd)} de lo que entra</small></div>
+          <div class="${pf != null && pf < 0 ? "rojo" : ""}"><span>Con fijos pagos${tot.sin > 0 ? "*" : ""}</span><b class="num">${m(pf)}</b><small>${pctT(pf, tot.bruto / nd)}</small></div></div>
+        <details class="gdet"${S.ganDet.dias ? " open" : ""} data-gdet="dias"><summary>Ver día por día</summary><table class="gtab"><thead><tr><th>Día</th><th>Bruto</th><th>Neta</th><th></th></tr></thead><tbody>${D.map(({ k, a }) => `<tr><td>${nomD(k)}</td><td class="num">${m(a.bruto)}</td><td class="num">${m(a.neta)}${a.sin > 0 ? "*" : ""}</td><td class="num">${pctT(a.neta, a.bruto)}</td></tr>`).join("")}</tbody></table></details></div>`;
+    }
+    return `<details class="gan"${S.ganDet.todo ? " open" : ""} data-gdet="todo"><summary><h2>Bruto y neto del día</h2></summary>
+      ${A.n ? `<div class="ganbar" aria-hidden="true"><i class="gm" style="width:${w(A.merc)}"></i><i class="gc" style="width:${w(A.com)}"></i><i class="gf" style="width:${w(fijBar)}"></i><i class="gq" style="width:${w(queda)}"></i></div>` : ""}
+      ${fila("tot", "Bruto", "todo lo cobrado en el local", m(A.bruto), A.n ? "100%" : "")}
+      ${fila("gm", `Mercadería y packaging${est ? "*" : ""}`, "", menos(A.merc), pctT(A.merc, A.bruto))}
+      ${fila("gc", "Comisiones", "QR y tarjeta", menos(A.com), pctT(A.com, A.bruto))}
+      ${fila("tot neta" + (A.neta < 0 ? " rojo" : ""), `Ganancia neta${est ? "*" : ""}`, "", m(A.neta), pctT(A.neta, A.bruto))}
+      ${F > 0 ? fila("gf", "Costos fijos del día", "alquiler, luz y demás, lo del mes ÷ 30", menos(F), pctT(F, A.bruto)) + fila("tot fin" + (final < 0 ? " rojo" : ""), `${final < 0 ? "Falta para cubrir los fijos" : "Te queda"}${est ? "*" : ""}`, "", m(final), pctT(final, A.bruto)) : ""}
+      ${est ? `<p class="gfalta">* Estimado. Falta el costo de: ${esc(faltan.join(", "))} (${money(A.sin)} de lo cobrado). ${A.pct == null ? "Todavía no hay costos para estimarlo." : `Mientras tanto uso el ${Math.round(A.pct * 100)}% de costo del resto.`} <a href="caja.html#costos/local">Cargar costos ›</a></p>` : ""}
+      ${prods.length ? `<details class="gdet"${S.ganDet.prods ? " open" : ""} data-gdet="prods"><summary>Ver por producto</summary><table class="gtab"><thead><tr><th>Producto</th><th>Vendido</th><th>Costo</th><th>Deja</th></tr></thead><tbody>${prods.map(([n, x]) => `<tr><td>${x.q}× ${esc(n)}</td><td class="num">${money(x.v)}</td>${x.ok ? `<td class="num">${money(x.c)}</td><td class="num">${money(x.v - x.c)}</td>` : `<td colspan="2" class="sc">sin costo</td>`}</tr>`).join("")}</tbody></table></details>` : ""}
+      ${prom}
+      <p class="kpinote">Solo ventas cobradas en el Local. Pedidos web, cafeterías y gastos de la Caja se ven en Caja → Dashboard. No incluye sueldos ni retiros.</p></details>`;
   }
   let reT;
   function softReload() { clearTimeout(reT); reT = setTimeout(async () => { try { await loadComandas(); render(); } catch (_) {} }, 250); }
@@ -644,6 +731,7 @@
 
   /* ---------- HOY ---------- */
   function vHoy() {
+    loadGan(); // se refresca solo si pasó más de un minuto
     const act = S.comandas.filter((c) => c.estado !== "anulada");
     const cob = act.filter((c) => c.pagado), sin = act.filter((c) => !c.pagado);
     // la tarjeta no está en Mercado Pago hasta que Getnet la acredita: va en su propia tarjeta
@@ -655,6 +743,7 @@
         <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(cob.filter((c) => c.pago !== "Tarjeta" && c.cuenta_id === "mp").reduce((a, c) => a + c.total, 0))}</b>${mp.map(([l, v]) => `<small class="num">${l} ${money(v)}</small>`).join("")}</div>
         <div><span>Tarjeta</span><b class="num">${money(cob.filter((c) => c.pago === "Tarjeta").reduce((a, c) => a + c.total, 0))}</b><small>Getnet la acredita después</small></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
+      ${gananciaHtml()}
       ${arcaTotHtml()}
       ${arcaPendHtml()}
       <ul class="hlist">${S.comandas.map((c) => `<li class="${c.estado === "anulada" ? "anul" : ""}"><button data-com="${c.id}">
@@ -1192,6 +1281,7 @@
     const k = e.target.dataset && e.target.dataset.pcfg; if (!k) return;
     S.print[k] = e.target.checked; ls.set("setto-local-print", S.print);
   });
+  document.addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.gdet; if (k) { S.ganDet[k] = e.target.open; ls.set("setto-local-gan", S.ganDet); } }, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#sheet").hidden && $("#sheet [data-close]")) closeSheet();
     if (e.key === "Enter" && ["lNom", "lPre", "lNota"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-lok]"); if (b && !b.disabled) b.click(); return; }
@@ -1206,6 +1296,7 @@
     const d = b.dataset;
     if (d.close !== undefined) return closeSheet();
     if (d.go) return go(d.go);
+    if (d.ganre !== undefined) { G.err = ""; loadGan(true); return vHoy(); }
     if (d.who !== undefined) return whoSheet();
     if (d.iam) { S.me = d.iam; localStorage.setItem("setto-caja-yo", S.me); closeSheet(); render(); toast(`Hola, ${S.me}`); return; }
     if (d.cfg !== undefined) return cfgSheet();
