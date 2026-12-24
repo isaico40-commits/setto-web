@@ -27,7 +27,7 @@
     app.innerHTML = `<div class="loginwrap"><div class="loginbox"><h1 class="ph1">Local</h1><p>El local necesita la base de Supabase configurada en <b>js/config.js</b>. No funciona en modo demo.</p></div></div>`;
     return;
   }
-  const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { lock: window.settoCandado } });
 
   /* ---------- formatos ---------- */
   const money = (n) => (Number(n) < 0 ? "−$" : "$") + Math.abs(Math.round(Number(n || 0))).toLocaleString("es-AR");
