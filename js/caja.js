@@ -155,14 +155,16 @@
     stockApplyLocal();
     // qué ítem de stock es qué insumo de Costos (descartables y materias primas) y el último precio de cada uno
     try {
-      const [rows, ins, pre] = await Promise.all([
+      const [rows, ins, pre, lug] = await Promise.all([
         sb.from("caja_stock_items").select("id,legacy_id,activo"),
         sb.from("costo_insumos").select("id,nombre,tipo,unidad,paquete,activo").order("orden"),
-        sb.from("costo_precio_actual").select("insumo_id,por_unidad"),
+        sb.from("costo_precio_actual").select("insumo_id,por_unidad,precio,paquete,fecha,lugar"),
+        sb.from("costo_lugares").select("nombre").eq("activo", true).order("nombre"),
       ]);
       S.stockRows = fail(rows); S.stockLid = {}; S.stockRows.forEach((x) => (S.stockLid[x.id] = x.legacy_id));
       S.ins = fail(ins); S.insMap = {}; S.ins.forEach((x) => (S.insMap[x.id] = x));
-      S.insPre = {}; (pre.data || []).forEach((x) => (S.insPre[x.insumo_id] = Number(x.por_unidad)));
+      S.insPre = {}; S.insUlt = {}; (pre.data || []).forEach((x) => { S.insPre[x.insumo_id] = Number(x.por_unidad); S.insUlt[x.insumo_id] = x; });
+      S.lug = (lug.data || []).map((x) => x.nombre);
       S.insErr = "";
       const sc = await sb.from("settings").select("value").eq("key", "stock_cats").maybeSingle(); // categorías cambiadas a mano; si falla quedan las automáticas
       if (!sc.error) S.stCats = (sc.data && sc.data.value) || {};
@@ -230,12 +232,28 @@
   /* ---------- estructura ---------- */
   const ICONS = {
     inicio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>',
-    movs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+    plata: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 12h.01M17.5 12h.01"/></svg>',
     stock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
-    tareas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
-    compras: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.2 11H6.2z"/><path d="M9 8a3 3 0 016 0"/></svg>',
-    dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+    recetas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8h12l-1.4 12H7.4z"/><path d="M5 8h14M9 8l.6-4h4.8L15 8M7 14h10"/></svg>',
+    numeros: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   };
+  /* Cinco secciones; adentro de cada una, sus pantallas. La clave es la vista (y la pestaña de Costos, si es de ahí). */
+  const SECC = [
+    ["inicio", "Inicio", [["inicio", "Resumen"], ["tareas", "Tareas"]]],
+    ["plata", "Plata", [["movs", "Movimientos"], ["retiros", "Retiros"], ["inversion", "Inversión"]]],
+    ["stock", "Stock", [["stock", "Lo que hay"], ["compras", "Comprar"], ["costos/insumos", "Precios"]]],
+    ["recetas", "Recetas", [["costos/productos", "Productos"], ["costos/preps", "Preparaciones"]]],
+    ["numeros", "Números", [["dash", "Dashboard"], ["costos/graficos", "Gráficos"], ["costos/fijos", "Costos fijos"]]],
+  ];
+  const pantalla = () => (S.view === "costos" && costos ? "costos/" + costos.cual() : S.view);
+  function drawNav() {
+    const p = pantalla(), sec = SECC.find(([, , xs]) => xs.some(([k]) => k === p)) || SECC[0];
+    const n = { tareas: S.tareas.filter((t) => t.estado === "pendiente").length, compras: S.compras.filter((c) => c.estado === "pendiente").length };
+    document.querySelectorAll(".bnav [data-sec]").forEach((b) => { if (b.dataset.sec === sec[0]) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+    const dot = (k, v, t) => { const d = $(`[data-dot="${k}"]`); if (d) { d.textContent = v; d.hidden = !v; d.title = t; } };
+    dot("inicio", n.tareas, `${n.tareas} tareas pendientes`); dot("stock", n.compras, `${n.compras} para comprar`);
+    $("#subnav").innerHTML = sec[2].map(([k, l]) => `<button data-go="${k}"${k === p ? ' aria-current="page"' : ""}>${l}${n[k] ? ` <span>${n[k]}</span>` : ""}</button>`).join("");
+  }
   function drawShell() {
     app.innerHTML = `<header class="cbar"><div class="wrap">
         <a class="logo" href="index.html" title="Ver el sitio"><img src="img/logo.svg" alt="Setto"></a>
@@ -243,28 +261,30 @@
         <span class="sp"></span>
         <button class="mebtn" data-who><i>${esc((S.me || "?")[0])}</i>${esc(S.me || "¿Quién sos?")}</button>
       </div></header>
-      <main class="cmain"><div class="wrap" id="view"></div></main>
+      <main class="cmain"><div class="wrap"><nav class="subnav" id="subnav" aria-label="Pantallas de la sección"></nav><div id="view"></div></div></main>
       <button class="fab" data-new aria-label="Cargar movimiento">+</button>
       <nav class="bnav"><div class="wrap">
-        ${[["inicio", "Inicio"], ["movs", "Movimientos"], ["dash", "Dashboard"], ["stock", "Stock"], ["tareas", "Tareas"], ["compras", "Compras"]].map(([k, l]) => `<button data-go="${k}">${ICONS[k]}${l}<span class="dot" data-dot="${k}" hidden></span></button>`).join("")}
+        ${SECC.map(([k, l, xs]) => `<button data-sec="${k}" data-go="${xs[0][0]}">${ICONS[k]}${l}<span class="dot" data-dot="${k}" hidden></span></button>`).join("")}
       </div></nav>`;
   }
   function render() {
     if (!$("#view")) return;
-    document.querySelectorAll(".bnav [data-go]").forEach((b) => { if (b.dataset.go === (["retiros", "inversion", "costos"].includes(S.view) ? "inicio" : S.view)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
-    const pt = S.tareas.filter((t) => t.estado === "pendiente").length, pc = S.compras.filter((c) => c.estado === "pendiente").length;
-    const dt = $('[data-dot="tareas"]'), dc = $('[data-dot="compras"]');
-    if (dt) { dt.textContent = pt; dt.hidden = !pt; } if (dc) { dc.textContent = pc; dc.hidden = !pc; }
-    const ds = $('[data-dot="stock"]'), ns = faltantes().length; if (ds) { ds.textContent = ns; ds.hidden = !ns; ds.title = `${ns} para reponer`; }
+    drawNav();
     const dp = $("[data-pend]"); if (dp) { dp.textContent = S.pend || ""; dp.hidden = !S.pend; dp.title = `${S.pend} pedido(s) pendiente(s)`; }
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i>${esc(S.me || "¿Quién sos?")}`;
-    $(".fab").hidden = !["inicio", "movs", "retiros", "inversion"].includes(S.view);
+    $(".fab").hidden = !["movs", "retiros", "inversion"].includes(S.view);
     document.body.classList.remove("consel");
     const y = window.scrollY;
     ({ inicio: vInicio, movs: vMovs, retiros: vRetiros, inversion: vInversion, costos: costos ? costos.view : vInicio, dash: dash ? dash.view : vInicio, stock: vStock, tareas: vTareas, compras: vCompras }[S.view] || vInicio)();
     window.scrollTo(0, y);
   }
-  function go(v) { if (v === "dash" && S.view === "costos" && dash) dash.invalidar(); S.view = v; history.replaceState(null, "", "#" + v); render(); window.scrollTo(0, 0); }
+  // v: una vista ("stock") o una pestaña de Costos ("costos/insumos")
+  function go(v) {
+    const [a, t] = v.split("/");
+    if (a === "costos" && costos) costos.tab(t || "productos");
+    if (a === "dash" && S.view === "costos" && dash) dash.invalidar();
+    S.view = a; history.replaceState(null, "", "#" + v.replace("/productos", "")); render(); window.scrollTo(0, 0);
+  }
 
   /* ---------- INICIO ---------- */
   function mesStats(mes) {
@@ -292,6 +312,7 @@
     const bars = (rows, cls) => { const mx = Math.max(1, ...rows.map((r) => r[1])); return rows.map(([k, v]) => `<div class="bar ${cls}"><span>${esc(k === "_" ? "Sin categoría" : catN(k))}</span><span class="tr"><i style="width:${Math.max(2, (v / mx) * 100)}%"></i></span><span>${fmt(v)}</span></div>`).join(""); };
     $("#view").innerHTML = `
       <h1 class="h1">Hola${S.me ? ", " + esc(S.me) : ""}</h1>
+      <div class="acciones"><button class="btn solid" data-compra>Cargar compra</button><button class="btn" data-inew="gasto">Otro gasto</button><button class="btn" data-inew="entrada">Entrada</button></div>
       <div class="saldos">
         ${enCaja.map((s) => `<div class="saldo"><span class="k">${esc(s.nombre)}</span><span class="v num">${money(s.saldo)}</span>
           <span class="c">${s.ultimo_conteo ? "Contado " + cuando(s.ultimo_conteo) : "Sin conteos todavía"}</span>
@@ -308,7 +329,6 @@
           <span class="t"><b>${esc(d.nombre)}</b>${(() => { const r = (S.retiros || []).filter((m) => m.socio_id === d.id && retVale(m)).reduce((a, m) => a + Number(m.monto), 0); return r ? `Retiró ${fmt(r)} desde el ${CORTE_TXT}` : `Sin retiros desde el ${CORTE_TXT}`; })()}</span>
           <span class="m num ${d.le_debemos >= 1 ? "pend" : ""}">${d.le_debemos >= 1 ? fmt(d.le_debemos) : d.le_debemos <= -1 ? "debe " + fmt(d.le_debemos) : "al día"}</span>
           ${d.le_debemos >= 1 ? `<button data-devolver="${esc(d.id)}">Devolver</button>` : ""}</div>`).join("")}</div>
-      ${costos ? costos.linkHTML() : ""}
       ${dash ? dash.avisoHTML() : ""}
 
       <h2 class="h2"><span class="mesnav"><button data-mes="-1" aria-label="Mes anterior">‹</button><b>${esc(mesNombre(S.mes))}</b><button data-mes="1" aria-label="Mes siguiente">›</button></span></h2>
@@ -318,13 +338,14 @@
         <div class="kpi res ${res < 0 ? "neg" : ""}"><div class="k">Resultado</div><div class="v num">${money(res)}</div></div>
       </div>
       <p class="kpinote">Los gastos incluyen lo que pagaron los socios de su bolsillo${st.com ? ` y ${fmt(st.com)} de comisiones de tarjeta y QR` : ""}.${st.inv ? ` Inversión: ${fmt(st.inv)} (va aparte, no es gasto).` : ""}${st.ret ? ` Retiros de ganancias: ${fmt(st.ret)}.` : ""}${st.aju ? ` Diferencias por conteo: ${signed(st.aju)}.` : ""}</p>
-      ${st.em.length ? (() => { const mx = Math.max(1, ...st.em.map((x) => x[1])); return `<div class="bars medios"><b style="font-size:.85rem">¿Cómo pagaron?</b>${st.em.map(([k, v, n]) => `<button class="bar in" data-vermedio="${k}"><span>${esc(k === "_" ? SINMEDIO : medioN(k))}<small>${n} ${n === 1 ? "cobro" : "cobros"} · ${Math.round((v / (st.ent || 1)) * 100)}%</small></span><span class="tr"><i style="width:${Math.max(2, (v / mx) * 100)}%"></i></span><span>${fmt(v)}</span></button>`).join("")}<span class="kpinote" style="margin:0">Es lo que pagó el cliente, antes de comisiones. Tocá uno para ver sus cobros.</span></div>`; })() : ""}
+      ${st.em.length || st.gc.length || st.ec.length || st.vend.length ? `<button class="ghost foldbtn" data-detmes>${S.detMes ? "Ocultar" : "Ver"} el detalle del mes</button>` : ""}
+      ${S.detMes ? `<div>${st.em.length ? (() => { const mx = Math.max(1, ...st.em.map((x) => x[1])); return `<div class="bars medios"><b style="font-size:.85rem">¿Cómo pagaron?</b>${st.em.map(([k, v, n]) => `<button class="bar in" data-vermedio="${k}"><span>${esc(k === "_" ? SINMEDIO : medioN(k))}<small>${n} ${n === 1 ? "cobro" : "cobros"} · ${Math.round((v / (st.ent || 1)) * 100)}%</small></span><span class="tr"><i style="width:${Math.max(2, (v / mx) * 100)}%"></i></span><span>${fmt(v)}</span></button>`).join("")}<span class="kpinote" style="margin:0">Es lo que pagó el cliente, antes de comisiones. Tocá uno para ver sus cobros.</span></div>`; })() : ""}
       ${st.gc.length ? `<div class="bars"><b style="font-size:.85rem">¿En qué se fue?</b>${bars(st.gc, "")}</div>` : ""}
       ${st.ec.length ? `<div class="bars"><b style="font-size:.85rem">¿De dónde entró?</b>${bars(st.ec, "in")}</div>` : ""}
-      ${st.vend.length ? (() => { const mx = Math.max(1, ...st.vend.map((x) => x[1].q)); return `<div class="bars"><b style="font-size:.85rem">¿Qué se vendió?</b>${st.vend.slice(0, 8).map(([n, x]) => `<div class="bar in"><span>${esc(n)}</span><span class="tr"><i style="width:${Math.max(2, (x.q / mx) * 100)}%"></i></span><span>${x.q} u.</span></div>`).join("")}<span class="kpinote" style="margin:0">Solo las entradas cargadas con productos. Los pedidos web están en el Dashboard del panel.</span></div>`; })() : ""}
+      ${st.vend.length ? (() => { const mx = Math.max(1, ...st.vend.map((x) => x[1].q)); return `<div class="bars"><b style="font-size:.85rem">¿Qué se vendió?</b>${st.vend.slice(0, 8).map(([n, x]) => `<div class="bar in"><span>${esc(n)}</span><span class="tr"><i style="width:${Math.max(2, (x.q / mx) * 100)}%"></i></span><span>${x.q} u.</span></div>`).join("")}<span class="kpinote" style="margin:0">Solo las entradas cargadas con productos. Los pedidos web están en Números → Dashboard.</span></div>`; })() : ""}</div>` : ""}
 
       <h2 class="h2">Últimos movimientos <button class="more" data-go="movs">Ver todos</button></h2>
-      ${ult.length ? `<div class="movs">${ult.map(movRow).join("")}</div>` : `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>Todavía no hay movimientos. Tocá + para cargar el primero.</span></div>`}`;
+      ${ult.length ? `<div class="movs">${ult.map(movRow).join("")}</div>` : `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>Todavía no hay movimientos. Cargá el primero con los botones de arriba.</span></div>`}`;
   }
   function movRow(m) {
     const t = TIPOS[m.tipo], im = impacto(m), an = m.estado === "anulado";
@@ -411,7 +432,6 @@
     const days = {}; enPer.forEach((m) => (days[m.fecha] = days[m.fecha] || []).push(m));
     const unidad = R.modo === "mes" ? "mes" : "semana";
     $("#view").innerHTML = `
-      <button class="back" data-go="inicio">‹ Inicio</button>
       <h1 class="h1">Retiros de socios</h1>
       <div class="filters">${chip("modo", "semana", "Por semana")}${chip("modo", "mes", "Por mes")}</div>
       <div class="filters">${chip("socio", "todos", "Todos")}${socs.map((s) => chip("socio", s.id, s.nombre)).join("")}</div>
@@ -478,7 +498,6 @@
     const months = {}; lista.forEach((m) => (months[mesDe(m.fecha)] = months[mesDe(m.fecha)] || []).push(m));
     const sinMig = !S.cats.some((c) => c.tipo === "inversion"), sinPers = !sinMig && !tienePersona();
     $("#view").innerHTML = `
-      <button class="back" data-go="inicio">‹ Inicio</button>
       <h1 class="h1">Inversión</h1>
       <p class="muted" style="font-size:.88rem;margin-bottom:12px">Lo que ponemos para armar el local. No cuenta como gasto del mes ni como retiro de ganancias.</p>
       ${sinMig ? `<p class="note">Falta instalar la inversión en la base: corré <b>supabase/migrations/069_caja_inversion.sql</b> en el SQL Editor de Supabase.</p>` : ""}
@@ -536,11 +555,16 @@
   }
   function closeSheet() { $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; document.body.style.overflow = ""; }
   const needMe = () => { if (!S.me) { whoSheet(); toast("Primero elegí quién sos"); return false; } return true; };
-  /* Costos de producción (js/caja-costos.js): pestaña aparte, se entra desde Inicio */
-  const costos = window.CajaCostos ? window.CajaCostos({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, me: () => S.me, view: () => S.view }) : null;
+  /* Recetas, precios y costos (js/caja-costos.js): sus pestañas se reparten en las secciones del menú */
+  const costos = window.CajaCostos ? window.CajaCostos({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, me: () => S.me, view: () => S.view,
+    nav: () => drawNav(), compra: true, cambio: () => { if (S.view !== "costos") softReload(); }, stockHTML: (id) => stockDeHTML(id) }) : null;
+  /* Cargar compra (js/caja-compra.js): gasto + precio + stock + lista, todo en una */
+  const compra = window.CajaCompra ? window.CajaCompra({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, S, fmt, parseMoney, hoy, me: () => S.me,
+    qty: (n, u) => qty(n, u), norm: (t) => stNorm(t), lugKey: (t) => lugKey(t), lugares: () => lugares(), stockDe: (item) => insId({ id: item }),
+    listo: async () => { S.csel.clear(); if (costos) costos.invalidar(); if (dash) dash.invalidar(); await loadAll(); render(); } }) : null;
   /* Dashboard (js/caja-dash.js): ventas, costo de lo vendido, ganancia por día y turno, márgenes y subas de insumos */
   const dash = window.CajaDash && window.CostosCalc ? window.CajaDash({ sb, $, esc, fail, toast, needMe, me: () => S.me, view: () => S.view,
-    setDot: (k) => { const el = $('[data-dot="dash"]'); if (el) { el.textContent = k ? "!" : ""; el.hidden = !k; el.title = k ? `${k} suba(s) de insumos para revisar` : ""; } },
+    setDot: (k) => { const el = $('[data-dot="numeros"]'); if (el) { el.textContent = k ? "!" : ""; el.hidden = !k; el.title = k ? `${k} suba(s) de insumos para revisar` : ""; } },
     refrescar: () => { if (S.view === "inicio") render(); } }) : null;
 
   function whoSheet(first) {
@@ -671,6 +695,7 @@
           <label class="fl"><span>Detalle</span><input id="fDet" value="${esc(D.detalle)}" placeholder="${t === "entrada" ? "Ej: 3 mochis + 1 Strawberry Matcha" : t === "gasto" ? "Ej: 2 cremas en Makro" : t === "inversion" ? "Ej: Seña heladera" : t === "aporte" ? "Ej: Plata de la venta del auto" : "Opcional"}" maxlength="140"></label>
           ${t === "inversion" && !cats.length ? `<p class="err">Falta instalar la inversión en la base: corré la migración 069 en el SQL Editor.</p>` : ""}
           ${cats.length ? `<div class="fl"><span>Categoría</span>${cChips("categoria_id", D.categoria_id, cats.map((c) => [c.id, c.nombre]))}</div>` : ""}
+          ${t === "gasto" && !editId && compra && ["insumos", "packaging"].includes(D.categoria_id) ? `<div class="note ok ircompra"><span>¿Compraste insumos? Cargalo como compra y se suman solos el stock y los precios.</span><button type="button" class="btn sm" data-set="acompra">Pasar a compra</button></div>` : ""}
           ${vendHtml()}
           ${campos}
           <label class="fl"><span>Fecha</span><input id="fFecha" type="date" value="${esc(D.fecha)}" max="${hoy()}"></label>
@@ -741,6 +766,7 @@
       const k = b.dataset.set, v = b.dataset.v;
       D.monto = sh.querySelector("#fMonto").value; D.detalle = sh.querySelector("#fDet").value; D.fecha = sh.querySelector("#fFecha").value;
       const pin = sh.querySelector("#fPers"); if (pin) D.persona = pin.value;
+      if (k === "acompra") return compra.abrir({ total: D.monto, fecha: D.fecha, cuenta_id: D.pagador === "caja" ? D.cuenta_id : null, socio_id: D.pagador === "caja" ? null : D.pagador });
       if (k === "quien") { D.esPersona = true; if (D.tipo === "inversion") D.pagador = "persona"; D.pnueva = v === "p:"; D.persona = D.pnueva ? "" : v.slice(2); D._focoPers = D.pnueva; }
       else if (k === "tipo") { if (v !== D.tipo) D.categoria_id = null; D.tipo = v; if (v !== "entrada" && porCobrar(D.cuenta_id)) D.cuenta_id = "mp"; if (D.pagador === "persona" && v !== "inversion") D.pagador = "caja"; if (v === "transferencia" && (!D.cuenta_destino_id || D.cuenta_destino_id === D.cuenta_id)) D.cuenta_destino_id = (S.cuentas.find((c) => c.id !== D.cuenta_id) || {}).id; }
       else if (k === "pagador") { D.esPersona = false; if (v.startsWith("caja:")) { D.pagador = "caja"; D.cuenta_id = v.slice(5); } else D.pagador = v; }
@@ -795,7 +821,7 @@
   async function movDetail(id) {
     const m = movPorId(id); if (!m) return;
     const t = TIPOS[m.tipo], an = m.estado === "anulado", im = impacto(m);
-    const acr = /^acredita:/.test(m.legacy_id || "");
+    const acr = /^acredita:/.test(m.legacy_id || ""), esCompra = /^compra:/.test(m.legacy_id || "");
     const rows = [["Tipo", t.l], ["Fecha", diaNombre(m.fecha) + (m.fecha !== hoy() ? "" : "")], m.tipo === "entrada" ? ["Cómo pagó", medioN(m.medio)] : null, comDe(m) ? ["Comisión", `${fmt(comDe(m))} (${pctTxt((comDe(m) / Number(m.monto)) * 100)}) · quedan ${fmt(Number(m.monto) - comDe(m))}`] : null,
       m.tipo === "entrada" && porCobrar(m.cuenta_id) ? ["Getnet", m.acreditado_id ? "Acreditada" + ((movPorId(m.acreditado_id) || {}).fecha ? " · " + diaNombre(movPorId(m.acreditado_id).fecha) : "") : "Todavía sin acreditar"] : null, m.cuenta_id ? ["Cuenta", cuentaN(m.cuenta_id) + (m.cuenta_destino_id ? " → " + cuentaN(m.cuenta_destino_id) : "")] : null,
       quienN(m) ? [DEPAGO.includes(m.tipo) ? "Pagó" : m.tipo === "aporte" ? "Puso la plata" : m.tipo === "devolucion" ? "Se le devolvió a" : "Socio", quienN(m) + (m.persona ? " (no es socio)" : "")] : null, CONCAT.includes(m.tipo) ? ["Categoría", catN(m.categoria_id)] : null,
@@ -808,7 +834,8 @@
       ${/^pedido:/.test(m.legacy_id || "") && /STT-\w+/.test(m.detalle || "") ? `<a class="btn" style="margin-top:12px" href="panel.html#pedidos/${an ? "cancelado" : "entregado"}/${encodeURIComponent((m.detalle.match(/STT-\w+/) || [""])[0])}">Ver el pedido en el panel →</a>` : ""}
       <div id="mlog" style="margin-top:14px"></div>
       ${acr && !an ? `<p class="hintp" style="margin-top:12px">Si está mal, anulala: sus ventas vuelven a quedar pendientes en Getnet.</p>` : ""}
-      ${an ? "" : `<div class="btnrow" style="margin-top:16px">${acr ? "" : `<button class="btn" data-edit="${m.id}">Editar</button>`}${m.tipo !== "ajuste" && !acr ? `<button class="btn" data-dup="${m.id}">Repetir</button>` : ""}<button class="btn danger" data-anular="${m.id}">Anular</button></div>`}`);
+      ${esCompra ? `<p class="hintp" style="margin-top:12px">${an ? "Al anularla se sacó del stock lo comprado y volvieron los precios anteriores." : "Es una compra: sumó al stock y guardó los precios. Si la anulás, vuelve todo atrás."}</p>` : ""}
+      ${an ? "" : `<div class="btnrow" style="margin-top:16px">${acr ? "" : `<button class="btn" data-edit="${m.id}">Editar</button>`}${m.tipo !== "ajuste" && !acr && !esCompra ? `<button class="btn" data-dup="${m.id}">Repetir</button>` : ""}<button class="btn danger" data-anular="${m.id}">Anular</button></div>`}`);
     try {
       const lg = fail(await sb.from("caja_log").select("*").eq("tabla", "movimientos").eq("fila_id", id).order("at", { ascending: false }).limit(20));
       const box = $("#mlog"); if (!box || !lg.length) return;
@@ -1062,8 +1089,15 @@
     const h = [paq > 1 && hay >= paq ? `≈ ${nfmt(hay / paq)} paq. de ${qty(paq, u)}` : "", pocoDe(i) > 0 ? `avisa con ${qty(pocoDe(i), u)}` : "", v != null && v > 0 ? `vale ${fmt(Math.round(v))}` : "", i.actualizado ? cuando(i.actualizado) : ""].filter(Boolean).join(" · ");
     return `<div class="sitem ins ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(nomDe(i))}</b>${priDe(i)}<button data-smas="${i.id}">Más</button></div>
       <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${qty(hay, u)}</b></span>
-        <span class="stp wide"><button data-sq="${i.id}|cafe|-${paso}" aria-label="Restar ${pl}">−${pl}</button><button class="p" data-sq="${i.id}|cafe|${paso}" aria-label="Sumar ${pl}">+${pl}</button></span></div></div>
+        <span class="stp wide"><button data-sq="${i.id}|cafe|-${paso}" aria-label="Restar ${pl}">−${pl}</button>${compra ? `<button class="p" data-compra="${insId(i)}">Compré</button>` : `<button class="p" data-sq="${i.id}|cafe|${paso}" aria-label="Sumar ${pl}">+${pl}</button>`}</span></div></div>
       ${h ? `<span class="hintp">${h}</span>` : ""}</div>`;
+  }
+  // resumen del stock para la ficha del insumo (Precios): cuánto hay, cuándo avisa y si está en la lista
+  function stockDeHTML(id) {
+    const it = S.stock.find((x) => x.activo && insId(x) === id);
+    if (!it) return `<p class="hintp">Todavía no está en el stock: se suma solo con la primera compra.</p>`;
+    const u = uDe(it), en = S.compras.some((c) => c.estado === "pendiente" && ((c.legacy_id || "").startsWith("stock:" + it.id + ":") || stNorm(c.item) === stNorm(nomDe(it))));
+    return `<div class="kstk1"><span>En stock <b class="${poco(it) ? "neg" : ""}">${it.actualizado ? qty(it.cafe + it.produ, u) : "sin contar"}</b></span>${pocoDe(it) > 0 ? `<span>Avisa con <b>${qty(pocoDe(it), u)}</b></span>` : ""}${en ? `<span class="pri">en la lista de compras</span>` : ""}<button type="button" class="linkbtn" data-smas="${it.id}">Contar o sacar</button></div>`;
   }
   const stVacio = (t) => `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>${t}</span></div>`;
   const porNombre = (a, b) => nomDe(a).localeCompare(nomDe(b), "es");
@@ -1075,7 +1109,7 @@
     stockUnificar();
     // el buscador queda fijo y solo se redibuja lo de abajo, así no se pierde el foco al escribir ni cuando se recarga la base
     if (!$("#stQ")) {
-      $("#view").innerHTML = `<h1 class="h1">Stock</h1>
+      $("#view").innerHTML = `<div class="h1row"><h1 class="h1">Stock</h1><button class="btn solid" data-compra>Cargar compra</button></div>
         <label class="stq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg><input id="stQ" type="search" placeholder="Buscar en todo el stock" aria-label="Buscar en todo el stock" autocomplete="off" enterkeyhint="search"></label>
         <div id="stBody"></div>`;
       $("#stQ").value = S.stq || "";
@@ -1109,7 +1143,7 @@
     const chip = (c, l, n, low) => `<button type="button" class="chip" data-scat="${esc(c)}" aria-pressed="${sel === c}">${esc(l)} <small>${n}</small>${low ? `<i title="${low} para reponer"></i>` : ""}</button>`;
     $("#stBody").innerHTML = `${tabs}
       ${cats.length > 1 ? `<div class="chips stcats" role="group" aria-label="Categorías">${chip("", "Todas", items.length, 0)}${cats.map(([c, l]) => chip(c, c, l.length, l.filter(poco).length)).join("")}</div>` : ""}
-      <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma una compra y <b>−</b> descuenta lo que se usó. Una vez por semana tocá <b>Más → Contar</b> para corregir con lo que hay de verdad.${cat === "desc" ? " Cada mochi vendido descuenta solo su compotera, tapa y sticker, y cada box 1 caja, desde que cargás cuántos hay." : ""}</p>
+      <p class="muted" style="font-size:.88rem;margin-bottom:12px">Las ventas descuentan solas según la receta y las compras suman. Una vez por semana tocá <b>Más → Contar</b> para corregir con lo que hay de verdad.</p>
       ${S.insErr ? `<p class="note">${esc(S.insErr)}</p>` : ""}
       ${items.length ? `<div class="stsum"><span><b>${items.length}</b> ${noms}</span>${lowC ? `<span class="neg"><b>${lowC}</b> para reponer</span>` : `<span>Nada para reponer</span>`}${conV.length ? `<span>Vale aprox. <b>${fmt(Math.round(conV.reduce((a, b) => a + b, 0)))}</b>${conV.length < items.length ? ` <small>(${conV.length} con precio)</small>` : ""}</span>` : ""}</div>` : ""}
       ${pend.length ? `<div class="stpend"><b>${pend.length === 1 ? "1 insumo de Costos todavía no está" : pend.length + " insumos de Costos todavía no están"} en el stock</b>
@@ -1117,7 +1151,7 @@
         <button class="btn solid" data-straer="todos">Traer ${pend.length === 1 ? "ese" : `los ${pend.length}`} al stock</button>
         <p class="hintp">Arrancan en 0. Después contá lo que hay con <b>Más → Contar</b>.</p></div>` : ""}
       ${stGrupos(items, sel ? [sel] : cats.map(([c]) => c)) || (pend.length ? "" : stVacio(`No hay ${noms} en el stock.`))}
-      <div class="toolsrow"><button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button><button class="ghost" data-go="costos" data-ktab="insumos">Precios en Costos →</button></div>`;
+      <div class="toolsrow"><button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button></div>`;
   }
   function stockTab(t) { S.stab = t; S.scat = ""; S.stq = ""; if ($("#stQ")) $("#stQ").value = ""; history.replaceState(null, "", "#stock" + (t === "mochi" ? "" : "/" + t)); vStock(); window.scrollTo(0, 0); }
 
@@ -1198,20 +1232,20 @@
     if (!needMe()) return;
     const it = S.stock.find((x) => x.id === item);
     const ins = insDe(it), f = (n) => sfmt(it, n), nm = nomDe(it), tot = it.cafe + it.produ;
-    const A = { acc: "sumar", motivo: ins ? "uso" : "venta", u: ins ? uIni(ins) : null };
+    const A = { acc: ins && compra ? "contar" : "sumar", motivo: ins ? "uso" : "venta", u: ins ? uIni(ins) : null };
     const draw = (sh) => {
       const f2 = {
-        sumar: ins ? `<p class="hintp">Para una compra. El precio se carga en Costos.</p>` : "",
+        sumar: "",
         sacar: `<div class="fl"><span>Motivo</span><div class="chips">${(ins ? [["uso", "Se usó"], ["merma", "Merma / se rompió / venció"], ["otro", "Otro"]] : [["venta", "Venta"], ["merma", "Merma / se rompió"], ["otro", "Otro"]]).map(([v, l]) => `<button type="button" class="chip" data-a="motivo" data-v="${v}" aria-pressed="${A.motivo === v}">${l}</button>`).join("")}</div></div>`,
         contar: `<p class="hintp">Ahora figura <b>${f(tot)}</b>. Poné cuánto hay de verdad y se corrige la diferencia.</p>`,
       }[A.acc];
-      const accs = ins ? [["sumar", "Compré"], ["sacar", "Sacar"], ["contar", "Contar"]] : [["sumar", "Sumar"], ["sacar", "Sacar"], ["contar", "Contar"]];
+      const accs = ins ? [...(compra ? [] : [["sumar", "Compré"]]), ["contar", "Contar"], ["sacar", "Sacar"]] : [["sumar", "Sumar"], ["sacar", "Sacar"], ["contar", "Contar"]];
       sh.innerHTML = `<div class="grab"></div><div class="sh"><h3>${esc(nm)}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
         <form class="form" id="sf"><div class="seg">${accs.map(([k, l]) => `<button type="button" data-a="acc" data-v="${k}" aria-pressed="${A.acc === k}">${l}</button>`).join("")}</div>
         ${f2}<label class="fl"><span>${A.acc === "contar" ? "Hay" : "Cantidad"}</span><input id="sCant" type="number" inputmode="decimal" min="0" step="${ins ? "any" : "1"}" value="${A.cant ?? ""}" placeholder="0"></label>
         ${ins ? uSeg(ins, A.u) : ""}
         <p class="err" id="serr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
-        <div class="toolsrow"><button type="button" class="ghost" data-sedit="${it.id}">${ins ? "Nombre, paquete y aviso de reponer" : "Nombre y alerta de poco stock"}</button></div></form>`;
+        <div class="toolsrow">${ins && compra ? `<button type="button" class="ghost" data-compra="${ins.id}">Cargar compra</button><button type="button" class="ghost" data-verins="${ins.id}">Precio e historial</button>` : ""}<button type="button" class="ghost" data-sedit="${it.id}">${ins ? "Nombre, paquete y aviso de reponer" : "Nombre y alerta de poco stock"}</button></div></form>`;
     };
     openSheet("", draw);
     const sh = $("#sheet");
@@ -1276,7 +1310,7 @@
         <label class="fl"><span>Viene en paquete de (${F.unidad === "u" ? "unidades" : F.unidad})</span><input id="isP" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.paquete)}" placeholder="${F.unidad === "u" ? "Ej: 50" : "Ej: 1000"}"></label>
         <label class="fl"><span>Avisar para reponer cuando queden</span><input id="isM" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.minimo)}" placeholder="${cat === "desc" ? `Vacío = ${POCO.desc}` : F.unidad === "u" ? "Vacío = avisa cuando se termina" : "Vacío = un cuarto del paquete"}"></label>
         ${uSeg(tmp, F.mu).replace(/data-a="u"/g, 'data-imu="1"')}
-        <p class="hintp">${it ? "El nombre y el paquete son los mismos que en Costos: si los cambiás acá, cambian allá." : "Se crea también en Costos → Insumos, para cargarle el precio."}</p>
+        <p class="hintp">${it ? "El nombre y el paquete son los mismos en Precios y en las recetas." : "Queda disponible para las recetas. El precio se carga con la primera compra."}</p>
         <p class="err" id="iserr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
         ${it ? `<button type="button" class="btn danger" data-sarch="${it.id}">Ocultar del stock</button>` : ""}</form>`;
     };
@@ -1415,17 +1449,17 @@
     pend.forEach((c) => { const k = lugKey(c.donde); (grupos[k] || (grupos[k] = [])).push(c); });
     const orden = Object.keys(grupos).sort((a, b) => (!a) - (!b) || grupos[b].length - grupos[a].length);
     const nsel = S.csel.size;
-    $("#view").innerHTML = `<h1 class="h1">Lista de compras</h1>
+    $("#view").innerHTML = `<div class="h1row"><h1 class="h1">Lista de compras</h1><button class="btn solid" data-compra>Cargar compra</button></div>
       <form class="addrow" id="cadd"><input id="cIt" placeholder="¿Qué falta? Ej: crema x2" maxlength="100" value="${esc(S.cdraft || "")}">${Rec ? `<button class="btn mic" type="button" data-cvoz aria-label="Dictar lo que falta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>` : ""}<button class="btn solid" type="submit">Agregar</button></form>
       <div class="fl cluga"><span>Dónde se compra</span>${lugChips(S.clug, S.cnuevo, "cLugN")}</div>
       <h2 class="h2">Falta comprar <small>${pend.length}</small></h2>
-      ${pend.length ? `<p class="hintp" style="margin:-4px 0 10px">Tocá el círculo de lo que compraste (podés elegir varios) y cargá el total en un solo gasto.</p>
+      ${pend.length ? `<p class="hintp" style="margin:-4px 0 10px">Tocá el círculo de lo que compraste y cargá todo junto: hace el gasto, suma al stock y guarda los precios.</p>
         ${orden.map((k) => { const g = grupos[k], todos = g.every((c) => S.csel.has(c.id)); return `<div class="cgrp"><div class="cgh"><b>${esc(k ? lugNombre(g[0].donde) : "Sin lugar")}</b><small>${g.length}</small>
           <button class="more" data-cgsel="${esc(k)}">${todos ? "Ninguno" : "Elegir todos"}</button></div><div class="items">${g.map(cRow).join("")}</div></div>`; }).join("")}`
         : `<div class="emptyc"><img src="img/mochito-run.png" alt=""><span>No falta nada.</span></div>`}
       ${comp.length ? `<button class="ghost foldbtn" data-vercomp>${S.verComp ? "Ocultar" : "Ver"} comprados (${comp.length})</button>${S.verComp ? `<div class="items" style="margin-top:10px">${comp.slice(0, 40).map(cRow).join("")}</div>` : ""}` : ""}
       ${nsel ? `<div class="cselbar"><div class="wrap"><div class="in"><button class="x" data-cselx aria-label="Soltar todo">×</button><b>${nsel} elegido${nsel > 1 ? "s" : ""}</b>
-        <button class="btn" data-csolo>Solo tildar</button><button class="btn solid" data-cgasto>Cargar gasto</button></div></div></div>` : ""}`;
+        <button class="btn" data-csolo>Solo tildar</button><button class="btn solid" data-cgasto>Cargar compra</button></div></div></div>` : ""}`;
     document.body.classList.toggle("consel", !!nsel);
   }
   // lo que anotó solo el stock (migración 090): cuánto hay ahora, no cuando se anotó
@@ -1510,6 +1544,7 @@
     if (!needMe()) return;
     const ids = [...S.csel], cs = S.compras.filter((c) => ids.includes(c.id));
     if (!cs.length) return;
+    if (compra) return compra.abrir({ compras: cs });
     const ls = [...new Set(cs.map((c) => lugKey(c.donde)).filter(Boolean))];
     const items = cs.map((c) => c.item + (c.cantidad ? " x" + c.cantidad : "")).join(", ");
     let detalle = (ls.length === 1 ? lugNombre(cs.find((c) => c.donde).donde) + ": " : "") + items;
@@ -1523,7 +1558,10 @@
     const b = e.target.closest("button"); if (!b) return;
     const d = b.dataset;
     if (d.close !== undefined) { closeSheet(); return; }
-    if (d.go) { if (d.go === "costos" && d.ktab && costos) costos.tab(d.ktab); return go(d.go); }
+    if (d.go) return go(d.go === "costos" && d.ktab ? "costos/" + d.ktab : d.go);
+    if (d.compra !== undefined && compra) return compra.abrir(d.compra ? { insumos: [d.compra] } : {});
+    if (d.verins && costos) return costos.insumo(d.verins);
+    if (d.detmes !== undefined) { S.detMes = !S.detMes; return render(); }
     if (d.who !== undefined) return whoSheet();
     if (d.iam) { S.me = d.iam; localStorage.setItem("setto-caja-yo", S.me); closeSheet(); render(); toast(`Hola, ${S.me}`); return; }
     if (d.new !== undefined) return movForm(S.view === "retiros" ? { tipo: "retiro", socio_id: S.r.socio === "todos" ? null : S.r.socio } : S.view === "inversion" ? { tipo: "inversion" } : {});

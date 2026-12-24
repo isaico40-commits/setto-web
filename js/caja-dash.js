@@ -72,11 +72,11 @@ window.CajaDash = function (K) {
       sb.from("costo_precios").select("id, insumo_id, precio, paquete, fecha, lugar, registro, created_at").order("fecha").limit(10000),
       sb.from("costo_recetas").select("*").eq("activo", true),
       sb.from("costo_receta_lineas").select("*"),
-      sb.from("products").select("id,categoria,nombre,formato,img,precio,precio_12,precio_16,set_bebida,set_mochi,activo,orden").order("orden"),
+      sb.from("products").select("id,categoria,nombre,formato,img,precio,precio_12,precio_16,set_bebida,set_mochi,oferta_de,activo,orden").order("orden"),
       sb.from("settings").select("value").eq("key", "costos_alertas").maybeSingle(),
       sb.from("costo_fijos").select("monto, activo").eq("activo", true),
       sb.from("local_costos").select("lp_id, costo, fecha, created_at").limit(10000),
-      sb.from("local_productos").select("id, nombre"),
+      sb.from("local_productos").select("id, nombre, receta_id"),
     ]);
     const [o, m, c, s, it, ins, pre, rec, lin, prods, cfg, fj, lco, lpr] = r;
     D.orders = fail(o); D.movs = fail(m).flatMap((x) => (Number(x.comision) ? [x, { id: "com:" + x.id, fecha: x.fecha, tipo: "gasto", monto: x.comision, categoria_id: "comisiones" }] : [x])); D.cats = {}; (c.data || []).forEach((x) => (D.cats[x.id] = x.nombre));
@@ -248,7 +248,7 @@ window.CajaDash = function (K) {
           ${cifra("Gastado", A.gas, Ap ? cmp(A.gas, Ap.gas) : null, "g", "n1", "gastos de la Caja", true)}
           ${cifra("Te queda en caja", neto, Ap && netoP > 0 ? cmp(neto, netoP) : null, neto < 0 ? "c neg" : "c", neto < 0 ? "n3" : "n2", "facturado − gastado")}
         </div>
-        <p class="dncat">${cats.length ? `Gastado en: ${cats.map(([c, v]) => `${esc(c)} <b>${money(v)}</b>`).join(" · ")}` : "Sin gastos cargados."}${est ? `<br>* Mercadería = insumos y packaging de lo vendido, según las recetas. Estimada en parte: ${money(A.sinDet)} se cargó sin productos y se calcula con el mismo % de costo que el resto (${pct(A.cost / A.rc)}).` : ""}${tf ? `<br>Costos fijos: ${money(D.fijos.total)} por mes (Costos → Fijos), ${money(fdia)} por cada día del período, vendas lo que vendas. Si alquiler o servicios también están cargados como gasto, Te queda en caja ya los descuenta.` : D.fijos ? `<br>¿Querés ver la ganancia final con alquiler, luz y gas? <button type="button" class="linkbtn" data-go="costos" data-ktab="fijos">Cargá los costos fijos ›</button>` : ""}${Ap ? `<br>Flechas: ${vs}.` : ""}</p>
+        <p class="dncat">${cats.length ? `Gastado en: ${cats.map(([c, v]) => `${esc(c)} <b>${money(v)}</b>`).join(" · ")}` : "Sin gastos cargados."}${est ? `<br>* Mercadería = insumos y packaging de lo vendido, según las recetas. Estimada en parte: ${money(A.sinDet)} se cargó sin productos y se calcula con el mismo % de costo que el resto (${pct(A.cost / A.rc)}).` : ""}${tf ? `<br>Costos fijos: ${money(D.fijos.total)} por mes (Costos fijos), ${money(fdia)} por cada día del período, vendas lo que vendas. Si alquiler o servicios también están cargados como gasto, Te queda en caja ya los descuenta.` : D.fijos ? `<br>¿Querés ver la ganancia final con alquiler, luz y gas? <button type="button" class="linkbtn" data-go="costos" data-ktab="fijos">Cargá los costos fijos ›</button>` : ""}${Ap ? `<br>Flechas: ${vs}.` : ""}</p>
       </div>`;
   }
   // dos barras por día (facturado y gastado) con lo que quedó arriba
@@ -402,7 +402,7 @@ window.CajaDash = function (K) {
           ${tile("A pérdida", String(perd.length), perd.length ? "cuestan más de lo que cobrás" : "ninguno", null, perd.length ? "warn" : "")}
         </div>
         <div class="dcols">
-          <div class="dcard"><b>Los de menos margen</b>${ok.length ? `<div class="items dlist">${ok.slice().sort((a, b) => a.m - b.m).slice(0, 6).map((f) => `<div class="it"><span class="t"><b>${nom(f)}</b><span>Costo ${money(f.cost)} · precio ${money(f.pr)}${f.m < piso() ? ` · para llegar al ${pct(piso())}: ${money(CC.precioPara(f.cost, piso()))}` : ""}</span></span><span class="side kside">${pill(f.m)}</span></div>`).join("")}</div>` : `<p class="hintp">Cargá recetas y precios en Costos.</p>`}</div>
+          <div class="dcard"><b>Los de menos margen</b>${ok.length ? `<div class="items dlist">${ok.slice().sort((a, b) => a.m - b.m).slice(0, 6).map((f) => `<div class="it"><span class="t"><b>${nom(f)}</b><span>Costo ${money(f.cost)} · precio ${money(f.pr)}${f.m < piso() ? ` · para llegar al ${pct(piso())}: ${money(CC.precioPara(f.cost, piso()))}` : ""}</span></span><span class="side kside">${pill(f.m)}</span></div>`).join("")}</div>` : `<p class="hintp">Cargá las recetas en Recetas y los precios en Stock → Precios.</p>`}</div>
           <div class="dcard"><b>Más gráficos</b><p class="hintp">Costo y lo que te queda por producto, qué insumos pesan más y el simulador "¿y si sube?".</p>
             <button class="btn" data-go="costos" data-ktab="graficos">Ver gráficos de costos ›</button></div>
         </div></section>`;

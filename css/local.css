@@ -377,3 +377,5 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .gp3 div{display:grid;gap:1px;align-content:start}
 .gp3 span,.gp3 small{font-size:.74rem;color:var(--ink-2)}
 .gp3 b{font-family:var(--display);font-weight:400;font-size:1.25rem;line-height:1.1}
+
+.lprec{display:grid;gap:4px;margin-top:10px;text-align:center}
