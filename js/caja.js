@@ -164,6 +164,8 @@
       S.ins = fail(ins); S.insMap = {}; S.ins.forEach((x) => (S.insMap[x.id] = x));
       S.insPre = {}; (pre.data || []).forEach((x) => (S.insPre[x.insumo_id] = Number(x.por_unidad)));
       S.insErr = "";
+      const sc = await sb.from("settings").select("value").eq("key", "stock_cats").maybeSingle(); // categorías cambiadas a mano; si falla quedan las automáticas
+      if (!sc.error) S.stCats = (sc.data && sc.data.value) || {};
     } catch (e) { S.stockRows = S.stockRows || []; S.stockLid = S.stockLid || {}; S.ins = S.ins || []; S.insMap = S.insMap || {}; S.insPre = S.insPre || {}; S.insErr = "No pude leer los insumos de Costos: " + e.message; }
     // carta (para elegir qué se vendió) y qué producto de stock es cada mochi; si falla, la entrada se carga como antes
     try {
@@ -253,6 +255,7 @@
     const pt = S.tareas.filter((t) => t.estado === "pendiente").length, pc = S.compras.filter((c) => c.estado === "pendiente").length;
     const dt = $('[data-dot="tareas"]'), dc = $('[data-dot="compras"]');
     if (dt) { dt.textContent = pt; dt.hidden = !pt; } if (dc) { dc.textContent = pc; dc.hidden = !pc; }
+    const ds = $('[data-dot="stock"]'), ns = faltantes().length; if (ds) { ds.textContent = ns; ds.hidden = !ns; ds.title = `${ns} para reponer`; }
     const dp = $("[data-pend]"); if (dp) { dp.textContent = S.pend || ""; dp.hidden = !S.pend; dp.title = `${S.pend} pedido(s) pendiente(s)`; }
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i>${esc(S.me || "¿Quién sos?")}`;
     $(".fab").hidden = !["inicio", "movs", "retiros", "inversion"].includes(S.view);
@@ -299,6 +302,7 @@
           <span class="gb">${G.saldo > 0 || G.pend.length ? `<button class="on" data-acred>Getnet acreditó</button>` : ""}<button data-contar="${esc(G.id)}">Contar</button><button data-comis>Comisiones</button></span></div>` : ""}
       </div>
 
+      ${avisoStock()}
       <h2 class="h2">Socios <small>${deben.length ? "Setto les debe" : "Nadie tiene plata puesta"}</small><span class="mores"><button class="more" data-go="inversion">Inversión</button><button class="more" data-go="retiros">Retiros</button></span></h2>
       <div class="deudas">${S.deudas.map((d) => `<div class="deuda"><span class="av">${esc(d.nombre[0])}</span>
           <span class="t"><b>${esc(d.nombre)}</b>${(() => { const r = (S.retiros || []).filter((m) => m.socio_id === d.id && retVale(m)).reduce((a, m) => a + Number(m.monto), 0); return r ? `Retiró ${fmt(r)} desde el ${CORTE_TXT}` : `Sin retiros desde el ${CORTE_TXT}`; })()}</span>
@@ -971,6 +975,53 @@
   };
   const valorDe = (it) => { const i = insDe(it), p = i && (S.insPre || {})[i.id]; return p == null ? null : (it.cafe + it.produ) * p; };
 
+  /* Categorías dentro de Descartables y Materias primas. Cada insumo cae solo en
+     una según su nombre (gana la primera regla que coincide); si en Editar se
+     elige otra, queda en settings.stock_cats como { insumo_id: categoría }. */
+  const SCATS = {
+    desc: [
+      ["Sorbetes y cubiertos", /sorbete|cuchar|tenedor|removedor|palito|portavaso/],
+      ["Potes", /pote|compotera|blister/],
+      ["Vasos calientes", /polipapel|caliente/],
+      ["Vasos fríos", /vaso|tapa|darnel/],
+      ["Bolsas y cajas", /bolsa|caja/],
+      ["Stickers y papel", /sticker|etiqueta|blonda|servilleta|papel/],
+    ],
+    mat: [
+      ["Panadería", /medialuna|\broll|tostado|monoporcion|jamon|\bpan\b|budin|cookie/],
+      ["Bebidas y frío", /hielo|helado|gaseosa|\bagua|\bsoda|\bjugo/],
+      ["Café y matcha", /\bcafe|matcha|\bte\b|hojicha/],
+      ["Dulces y rellenos", /chocolate|cacao|dulce de leche|bon o bon|bonobon|oreo|vainillas|galletita|boba|topping/],
+      ["Leches y cremas", /leche|crema|manteca|queso|yogur/],
+      ["Frutas", /anana|banana|durazno|frutilla|fruto|guinda|limon|mango|maracuya|pulpa|naranja|arandano|frambuesa|\buva|\bkiwi|palta|manzana|pera\b/],
+      ["Azúcar y harinas", /azucar|harina|maicena|almidon|coco\b|\bmiel|lavanda|esencia|gelatina|colorante|sirope|syrup|\bsal\b|polvo/],
+    ],
+  };
+  const OTROS = "Otros";
+  // orden en que se muestran (el de arriba es el orden en que se prueban las reglas)
+  const SORD = {
+    desc: ["Vasos fríos", "Vasos calientes", "Potes", "Bolsas y cajas", "Stickers y papel", "Sorbetes y cubiertos"],
+    mat: ["Café y matcha", "Leches y cremas", "Frutas", "Dulces y rellenos", "Azúcar y harinas", "Panadería", "Bebidas y frío"],
+  };
+  const stNorm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+  const scatAuto = (cat, nombre) => { const n = stNorm(nombre), x = (SCATS[cat] || []).find(([, re]) => re.test(n)); return x ? x[0] : OTROS; };
+  const scatDe = (it) => { const c = catDe(it); return c === "mochi" ? "" : (S.stCats || {})[insId(it)] || scatAuto(c, nomDe(it)); };
+  // todas las categorías de una pestaña: las fijas, las creadas a mano que estén en uso y Otros
+  const scatsDe = (cat) => {
+    const own = [...new Set(S.stock.filter((i) => i.activo && catDe(i) === cat).map(scatDe))].filter((c) => c !== OTROS && !SORD[cat].includes(c)).sort((a, b) => a.localeCompare(b, "es"));
+    return [...SORD[cat], ...own, OTROS];
+  };
+  async function scatGuardar(id, nombre, cat, elegida) {
+    const quiere = elegida && elegida !== scatAuto(cat, nombre) ? elegida : null;
+    if (((S.stCats || {})[id] || null) === quiere) return;
+    const d = fail(await sb.from("settings").select("value").eq("key", "stock_cats").maybeSingle()), v = Object.assign({}, d && d.value); // releer: otro pudo cambiar otra
+    if (quiere) v[id] = quiere; else delete v[id];
+    fail(await sb.from("settings").upsert({ key: "stock_cats", value: v, updated_at: new Date().toISOString() }));
+    S.stCats = v;
+  }
+  // cada palabra buscada tiene que estar en el nombre o en la categoría
+  const stBusca = (q) => { const ps = stNorm(q).split(" ").filter(Boolean); return (it) => { const t = stNorm(nomDe(it) + " " + scatDe(it)); return ps.every((p) => t.includes(p)); }; };
+
   /* Un solo stock (Isa, 19/12): lo que quedó en Produ pasa al Café, que es el que mira la web y del que salen las ventas */
   async function stockUnificar() {
     const xs = S.stock.filter((i) => i.produ !== 0);
@@ -983,48 +1034,91 @@
       await loadAll(); if (S.view === "stock") vStock();
     } catch (_) { S.unif = false; }
   }
+  /* Con cuánto es "poco": lo que se puso a mano o, si no, 20 descartables / 2 mochis de la carta
+     (mismos números que caja_stock_poco en la migración 088). Lo que nunca se cargó no avisa. */
+  const POCO = { desc: 20, mochi: 2, mat: 0 };
+  const enCarta = (i) => (S.prods || []).some((p) => p.activo && (S.stockDe || {})[p.id] === i.id);
+  const pocoDe = (i) => { const c = catDe(i); return i.minimo > 0 ? i.minimo : c === "mochi" && !enCarta(i) ? 0 : POCO[c]; };
+  const poco = (i) => (i.minimo > 0 || (i.actualizado && (catDe(i) !== "mochi" || enCarta(i)))) && i.cafe + i.produ <= pocoDe(i);
+  const priDe = (i) => (poco(i) ? `<span class="pri urg">${i.cafe + i.produ <= 0 ? "falta" : "poco"}</span>` : "");
+  const faltantes = () => S.stock.filter((i) => i.activo && poco(i)).sort((a, b) => (a.cafe + a.produ > 0) - (b.cafe + b.produ > 0) || porNombre(a, b));
+  // aviso en Inicio: primero lo que se terminó, después lo que queda poco
+  const avisoStock = () => {
+    const l = faltantes(); if (!l.length) return "";
+    return `<div class="stfalta"><b>Para reponer</b><div class="chips">${l.map((i) => { const h = i.cafe + i.produ; return `<button type="button" class="chip${h <= 0 ? " no" : ""}" data-sver="${i.id}">${esc(nomDe(i))} <small>${h <= 0 ? "no queda" : sfmt(i, h)}</small></button>`; }).join("")}</div></div>`;
+  };
+  function cardMochi(i) {
+    const low = poco(i), rv = (S.reservas || {})[i.id];
+    return `<div class="sitem ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(i.nombre)}</b>${priDe(i)}<button data-smas="${i.id}">Más</button></div>
+      <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${i.cafe + i.produ}</b></span>
+        <span class="stp"><button data-sq="${i.id}|cafe|-1" aria-label="Restar uno">−</button><button class="p" data-sq="${i.id}|cafe|1" aria-label="Sumar uno">+</button></span></div></div>
+      ${rv ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""}
+      ${i.actualizado ? `<span class="hintp">Último cambio ${cuando(i.actualizado)}</span>` : ""}</div>`;
+  }
+  function cardInsumo(i) {
+    const low = poco(i), u = uDe(i), paq = Number((insDe(i) || {}).paquete), paso = pasoDe(i), v = valorDe(i), hay = i.cafe + i.produ;
+    const pl = paso === 1 ? "1" : qty(paso, u);
+    const h = [paq > 1 && hay >= paq ? `≈ ${nfmt(hay / paq)} paq. de ${qty(paq, u)}` : "", pocoDe(i) > 0 ? `avisa con ${qty(pocoDe(i), u)}` : "", v != null && v > 0 ? `vale ${fmt(Math.round(v))}` : "", i.actualizado ? cuando(i.actualizado) : ""].filter(Boolean).join(" · ");
+    return `<div class="sitem ins ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(nomDe(i))}</b>${priDe(i)}<button data-smas="${i.id}">Más</button></div>
+      <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${qty(hay, u)}</b></span>
+        <span class="stp wide"><button data-sq="${i.id}|cafe|-${paso}" aria-label="Restar ${pl}">−${pl}</button><button class="p" data-sq="${i.id}|cafe|${paso}" aria-label="Sumar ${pl}">+${pl}</button></span></div></div>
+      ${h ? `<span class="hintp">${h}</span>` : ""}</div>`;
+  }
+  const stVacio = (t) => `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>${t}</span></div>`;
+  const porNombre = (a, b) => nomDe(a).localeCompare(nomDe(b), "es");
+  // lista separada con un título por categoría
+  const stGrupos = (items, cats) => cats.map((c) => [c, items.filter((i) => scatDe(i) === c).sort(porNombre)]).filter(([, l]) => l.length)
+    .map(([c, l]) => `<section class="stgrp"><h2>${esc(c)} <span>${l.length}</span></h2><div class="stk">${l.map(cardInsumo).join("")}</div></section>`).join("");
+
   function vStock() {
     stockUnificar();
-    const all = S.stock.filter((i) => i.activo), cat = S.stab;
+    // el buscador queda fijo y solo se redibuja lo de abajo, así no se pierde el foco al escribir ni cuando se recarga la base
+    if (!$("#stQ")) {
+      $("#view").innerHTML = `<h1 class="h1">Stock</h1>
+        <label class="stq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg><input id="stQ" type="search" placeholder="Buscar en todo el stock" aria-label="Buscar en todo el stock" autocomplete="off" enterkeyhint="search"></label>
+        <div id="stBody"></div>`;
+      $("#stQ").value = S.stq || "";
+      $("#stQ").addEventListener("input", (e) => { S.stq = e.target.value; stockBody(); });
+    }
+    stockBody();
+  }
+  function stockBody() {
+    const all = S.stock.filter((i) => i.activo), cat = S.stab, q = (S.stq || "").trim();
     const items = all.filter((i) => catDe(i) === cat);
-    const lowN = (c) => all.filter((i) => catDe(i) === c && i.minimo > 0 && i.cafe + i.produ <= i.minimo).length;
-    const tabs = `<div class="seg stabs">${STABS.map(([k, l]) => { const n = lowN(k); return `<button type="button" data-stab="${k}" aria-pressed="${cat === k}">${l}${n ? ` <span class="stlow">${n}</span>` : ""}</button>`; }).join("")}</div>`;
+    const lowN = (c) => all.filter((i) => catDe(i) === c && poco(i)).length;
+    const tabs = `<div class="seg stabs">${STABS.map(([k, l]) => { const n = lowN(k); return `<button type="button" data-stab="${k}" aria-pressed="${!q && cat === k}">${l}${n ? ` <span class="stlow">${n}</span>` : ""}</button>`; }).join("")}</div>`;
+    if (q) {
+      const hay = all.filter(stBusca(q)), mo = hay.filter((i) => catDe(i) === "mochi");
+      $("#stBody").innerHTML = tabs + (hay.length
+        ? (mo.length ? `<section class="stgrp"><h2>Mochis <span>${mo.length}</span></h2><div class="stk">${mo.map(cardMochi).join("")}</div></section>` : "") + ["desc", "mat"].map((c) => stGrupos(hay.filter((i) => catDe(i) === c), scatsDe(c))).join("")
+        : stVacio(`No encontré “${esc(q)}” en el stock.`));
+      return;
+    }
     if (cat === "mochi") {
-      $("#view").innerHTML = `<h1 class="h1">Stock</h1>${tabs}
+      $("#stBody").innerHTML = `${tabs}
       <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes o corregir, tocá <b>Más</b>.</p>
-      <div class="stk">${items.map((i) => {
-        const low = i.minimo > 0 && i.cafe + i.produ <= i.minimo;
-        return `<div class="sitem ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(i.nombre)}</b>${low ? '<span class="pri urg">poco</span>' : ""}<button data-smas="${i.id}">Más</button></div>
-          <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${i.cafe + i.produ}</b></span>
-            <span class="stp"><button data-sq="${i.id}|cafe|-1" aria-label="Restar uno">−</button><button class="p" data-sq="${i.id}|cafe|1" aria-label="Sumar uno">+</button></span></div></div>
-          ${(() => { const rv = (S.reservas || {})[i.id]; return rv ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""; })()}
-          ${i.actualizado ? `<span class="hintp">Último cambio ${cuando(i.actualizado)}</span>` : ""}</div>`;
-      }).join("") || `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>No hay productos en el stock.</span></div>`}</div>
+      <div class="stk">${items.map(cardMochi).join("") || stVacio("No hay productos en el stock.")}</div>
       <div class="toolsrow"><button class="ghost" data-snew>+ Agregar producto</button><button class="ghost" data-shist>Ver últimos cambios</button><a class="ghost" href="panel.html#ajustes/stock_web">Cómo se ve en la web →</a></div>`;
       return;
     }
-    const pend = pendientesDe(cat), nom = cat === "desc" ? "descartable" : "materia prima";
-    const orden = items.slice().sort((a, b) => nomDe(a).localeCompare(nomDe(b), "es"));
+    const pend = pendientesDe(cat), nom = cat === "desc" ? "descartable" : "materia prima", noms = cat === "desc" ? "descartables" : "materias primas";
+    const cats = scatsDe(cat).map((c) => [c, items.filter((i) => scatDe(i) === c)]).filter(([, l]) => l.length);
+    const sel = cats.some(([c]) => c === S.scat) ? S.scat : "";
     const val = items.map(valorDe), conV = val.filter((v) => v != null), lowC = lowN(cat);
-    $("#view").innerHTML = `<h1 class="h1">Stock</h1>${tabs}
-      <p class="muted" style="font-size:.88rem;margin-bottom:12px">${cat === "desc" ? "Vasos, tapas, blisters y bolsas." : "Leche, frutillas, matcha y todo lo que usan las recetas."} <b>+</b> suma una compra y <b>−</b> descuenta lo que se usó. Una vez por semana tocá <b>Más → Contar</b> para corregir con lo que hay de verdad.</p>
+    const chip = (c, l, n, low) => `<button type="button" class="chip" data-scat="${esc(c)}" aria-pressed="${sel === c}">${esc(l)} <small>${n}</small>${low ? `<i title="${low} para reponer"></i>` : ""}</button>`;
+    $("#stBody").innerHTML = `${tabs}
+      ${cats.length > 1 ? `<div class="chips stcats" role="group" aria-label="Categorías">${chip("", "Todas", items.length, 0)}${cats.map(([c, l]) => chip(c, c, l.length, l.filter(poco).length)).join("")}</div>` : ""}
+      <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma una compra y <b>−</b> descuenta lo que se usó. Una vez por semana tocá <b>Más → Contar</b> para corregir con lo que hay de verdad.${cat === "desc" ? " Cada mochi vendido descuenta solo su compotera, tapa y sticker, y cada box 1 caja, desde que cargás cuántos hay." : ""}</p>
       ${S.insErr ? `<p class="note">${esc(S.insErr)}</p>` : ""}
-      ${items.length ? `<div class="stsum"><span><b>${items.length}</b> ${cat === "desc" ? "descartables" : "materias primas"}</span>${lowC ? `<span class="neg"><b>${lowC}</b> para reponer</span>` : `<span>Nada para reponer</span>`}${conV.length ? `<span>Vale aprox. <b>${fmt(Math.round(conV.reduce((a, b) => a + b, 0)))}</b>${conV.length < items.length ? ` <small>(${conV.length} con precio)</small>` : ""}</span>` : ""}</div>` : ""}
+      ${items.length ? `<div class="stsum"><span><b>${items.length}</b> ${noms}</span>${lowC ? `<span class="neg"><b>${lowC}</b> para reponer</span>` : `<span>Nada para reponer</span>`}${conV.length ? `<span>Vale aprox. <b>${fmt(Math.round(conV.reduce((a, b) => a + b, 0)))}</b>${conV.length < items.length ? ` <small>(${conV.length} con precio)</small>` : ""}</span>` : ""}</div>` : ""}
       ${pend.length ? `<div class="stpend"><b>${pend.length === 1 ? "1 insumo de Costos todavía no está" : pend.length + " insumos de Costos todavía no están"} en el stock</b>
         <div class="chips">${pend.map((i) => `<button type="button" class="chip" data-straer="${i.id}">+ ${esc(i.nombre)}</button>`).join("")}</div>
         <button class="btn solid" data-straer="todos">Traer ${pend.length === 1 ? "ese" : `los ${pend.length}`} al stock</button>
         <p class="hintp">Arrancan en 0. Después contá lo que hay con <b>Más → Contar</b>.</p></div>` : ""}
-      <div class="stk">${orden.map((i) => {
-        const low = i.minimo > 0 && i.cafe + i.produ <= i.minimo, u = uDe(i), ins = insDe(i), paso = pasoDe(i), v = valorDe(i);
-        const pl = paso === 1 ? "1" : qty(paso, u);
-        return `<div class="sitem ins ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(nomDe(i))}</b>${low ? '<span class="pri urg">reponer</span>' : ""}<button data-smas="${i.id}">Más</button></div>
-          <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${qty(i.cafe + i.produ, u)}</b></span>
-            <span class="stp wide"><button data-sq="${i.id}|cafe|-${paso}" aria-label="Restar ${pl}">−${pl}</button><button class="p" data-sq="${i.id}|cafe|${paso}" aria-label="Sumar ${pl}">+${pl}</button></span></div></div>
-          ${(() => { const h = [ins && Number(ins.paquete) > 1 && i.cafe + i.produ >= Number(ins.paquete) ? `≈ ${nfmt((i.cafe + i.produ) / Number(ins.paquete))} paq. de ${qty(ins.paquete, u)}` : "", i.minimo > 0 ? `avisa con ${qty(i.minimo, u)}` : "", v != null && v > 0 ? `vale ${fmt(Math.round(v))}` : "", i.actualizado ? cuando(i.actualizado) : ""].filter(Boolean).join(" · "); return h ? `<span class="hintp">${h}</span>` : ""; })()}</div>`;
-      }).join("") || (pend.length ? "" : `<div class="emptyc"><img src="img/mochito-lie.png" alt=""><span>No hay ${cat === "desc" ? "descartables" : "materias primas"} en el stock.</span></div>`)}</div>
+      ${stGrupos(items, sel ? [sel] : cats.map(([c]) => c)) || (pend.length ? "" : stVacio(`No hay ${noms} en el stock.`))}
       <div class="toolsrow"><button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button><button class="ghost" data-go="costos" data-ktab="insumos">Precios en Costos →</button></div>`;
   }
-  function stockTab(t) { S.stab = t; history.replaceState(null, "", "#stock" + (t === "mochi" ? "" : "/" + t)); vStock(); window.scrollTo(0, 0); }
+  function stockTab(t) { S.stab = t; S.scat = ""; S.stq = ""; if ($("#stQ")) $("#stQ").value = ""; history.replaceState(null, "", "#stock" + (t === "mochi" ? "" : "/" + t)); vStock(); window.scrollTo(0, 0); }
 
   /* Los + y − se juntan: cada toque cambia el número al instante y recién
      cuando paran de tocar (STOCK_WAIT ms) se guarda un solo movimiento con el
@@ -1162,7 +1256,7 @@
   async function insumoStockSheet(id) {
     const it = id ? S.stock.find((x) => x.id === id) : null, ins = it ? insDe(it) : null, cat = it ? catDe(it) : S.stab;
     const tipo = cat === "desc" ? "packaging" : "materia";
-    const F = { nombre: ins ? ins.nombre : "", unidad: ins ? ins.unidad : cat === "desc" ? "u" : "g", paquete: ins && ins.paquete ? String(ins.paquete) : "", minimo: "", mu: null };
+    const F = { nombre: ins ? ins.nombre : "", unidad: ins ? ins.unidad : cat === "desc" ? "u" : "g", paquete: ins && ins.paquete ? String(ins.paquete) : "", minimo: "", mu: null, cat: it ? scatDe(it) : S.scat || "", catN: "" };
     const conPrecio = ins && (S.insPre || {})[ins.id] != null;
     const usadas = new Set([...(S.ins || []).filter((i) => i.activo).map((i) => i.nombre.toLowerCase().trim())]);
     const draw = (sh) => {
@@ -1175,9 +1269,11 @@
         <form class="form" id="isf"><label class="fl"><span>Nombre</span><input id="isN" value="${esc(F.nombre)}" maxlength="60" required placeholder="${cat === "desc" ? "Ej: Vaso caliente 8 oz" : "Ej: Leche de almendras"}"></label>
         ${!it && ideas.length ? `<div class="fl"><span>Ideas</span><div class="chips">${ideas.map((n) => `<button type="button" class="chip" data-idea="${esc(n)}">${esc(n)}</button>`).join("")}</div></div>` : ""}
         ${ocultos.length ? `<div class="fl"><span>Ocultos (tocá para volver a mostrar)</span><div class="chips">${ocultos.map((i) => `<button type="button" class="chip" data-reac="${i.id}">${esc(i.nombre)}</button>`).join("")}</div></div>` : ""}
+        <label class="fl"><span>Categoría</span><select id="isC">${it ? "" : `<option value="">Automática, según el nombre</option>`}${scatsDe(cat).map((c) => `<option ${F.cat === c ? "selected" : ""}>${esc(c)}</option>`).join("")}<option value="+" ${F.cat === "+" ? "selected" : ""}>+ Nueva categoría…</option></select></label>
+        <label class="fl" id="isCNw" ${F.cat === "+" ? "" : "hidden"}><span>Nombre de la categoría nueva</span><input id="isCN" value="${esc(F.catN)}" maxlength="40" placeholder="Ej: Limpieza"></label>
         <div class="fl"><span>Se cuenta en</span><div class="seg">${[["g", "gramos"], ["ml", "ml"], ["u", "unidades"]].map(([u, l]) => `<button type="button" data-iu="${u}" aria-pressed="${F.unidad === u}" ${conPrecio && u !== ins.unidad ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
         <label class="fl"><span>Viene en paquete de (${F.unidad === "u" ? "unidades" : F.unidad})</span><input id="isP" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.paquete)}" placeholder="${F.unidad === "u" ? "Ej: 50" : "Ej: 1000"}"></label>
-        <label class="fl"><span>Avisar para reponer cuando queden</span><input id="isM" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.minimo)}" placeholder="0 = sin aviso"></label>
+        <label class="fl"><span>Avisar para reponer cuando queden</span><input id="isM" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.minimo)}" placeholder="${cat === "desc" ? `Vacío = ${POCO.desc}` : "Vacío = avisa cuando se termina"}"></label>
         ${uSeg(tmp, F.mu).replace(/data-a="u"/g, 'data-imu="1"')}
         <p class="hintp">${it ? "El nombre y el paquete son los mismos que en Costos: si los cambiás acá, cambian allá." : "Se crea también en Costos → Insumos, para cargarle el precio."}</p>
         <p class="err" id="iserr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
@@ -1187,7 +1283,8 @@
     const sh = $("#sheet");
     // el paquete habilita "paquetes de …" en el aviso: se redibuja solo esa fila para no perder el foco
     sh.oninput = (e) => { if (e.target.id !== "isP") return; F.paquete = e.target.value; const tmp = { unidad: F.unidad, paquete: parseFloat(String(F.paquete).replace(",", ".")) || null }; if (!uOpts(tmp).some((x) => x[0] === F.mu)) F.mu = uIni(tmp); const g = sh.querySelector(".useg"); if (g) g.outerHTML = uSeg(tmp, F.mu).replace(/data-a="u"/g, 'data-imu="1"'); };
-    const keep = () => { F.nombre = sh.querySelector("#isN").value; F.paquete = sh.querySelector("#isP").value; F.minimo = sh.querySelector("#isM").value; };
+    const keep = () => { F.nombre = sh.querySelector("#isN").value; F.paquete = sh.querySelector("#isP").value; F.minimo = sh.querySelector("#isM").value; F.cat = sh.querySelector("#isC").value; F.catN = sh.querySelector("#isCN").value; };
+    sh.onchange = (e) => { if (e.target.id !== "isC") return; const n = e.target.value === "+"; sh.querySelector("#isCNw").hidden = !n; if (n) sh.querySelector("#isCN").focus(); };
     sh.onclick = (e) => {
       const b = e.target.closest("button"); if (!b) return;
       if (b.dataset.reac) { (async () => { try { await stockDeInsumo(S.insMap[b.dataset.reac]); closeSheet(); toast("De vuelta en el stock"); await loadAll(); render(); } catch (err) { toast(err.message); } })(); return; }
@@ -1200,12 +1297,15 @@
       const er = sh.querySelector("#iserr"); er.hidden = true;
       const pk = parseFloat(String(F.paquete).replace(",", ".")) || null;
       const tmp = { unidad: F.unidad, paquete: pk }, mi = F.minimo === "" ? 0 : Math.max(0, aBase(tmp, F.mu, F.minimo) || 0);
+      const catN = F.catN.trim().replace(/\s+/g, " "), catE = F.cat !== "+" ? F.cat : scatsDe(cat).find((c) => stNorm(c) === stNorm(catN)) || catN;
+      if (F.cat === "+" && !catN) { er.textContent = "Poné el nombre de la categoría nueva"; er.hidden = false; return; }
       try {
         const iid = fail(await sb.rpc("costo_insumo_guardar", { p_id: ins ? ins.id : null, p_nombre: F.nombre, p_tipo: ins ? ins.tipo : tipo, p_unidad: F.unidad, p_paquete: pk, p_activo: true, p_por: S.me }));
         if (costos) costos.invalidar();
         const nom = F.nombre.trim().replace(/\s+/g, " ").slice(0, 60);
         if (it) { const r = await sb.from("caja_stock_items").update({ unidad: F.unidad, minimo: mi, nombre: nom }).eq("id", it.id); if (r.error && /duplicate|unique/i.test(r.error.message)) fail(await sb.from("caja_stock_items").update({ unidad: F.unidad, minimo: mi }).eq("id", it.id)); else fail(r); }
         else { const sid = await stockDeInsumo({ id: iid, nombre: nom, unidad: F.unidad, tipo }); if (mi) fail(await sb.from("caja_stock_items").update({ minimo: mi }).eq("id", sid)); }
+        await scatGuardar(iid, nom, cat, catE);
         closeSheet(); toast("Guardado"); await loadAll(); render();
       } catch (err) { er.textContent = err.message; er.hidden = false; }
     };
@@ -1444,6 +1544,8 @@
     if (d.csv !== undefined) return csvMes();
     /* stock */
     if (d.stab) return stockTab(d.stab);
+    if (d.sver) { const i = S.stock.find((x) => x.id === d.sver); if (!i) return; S.stab = catDe(i); S.scat = ""; S.stq = nomDe(i); return go("stock"); }
+    if (d.scat !== undefined) { S.scat = d.scat; return stockBody(); }
     if (d.straer) return stockTraer(d.straer);
     if (d.sq) { const [i, l, n] = d.sq.split("|"); return stockQuick(i, l, +n); }
     if (d.smas) return stockMas(d.smas);

@@ -1,7 +1,8 @@
 // Edge Function · push-pedido
 // La llama el trigger orders_push (migración 025) cuando un pedido cambia: busca las suscripciones del pedido y manda la notificación.
 // Con tipo "drop" (migración 026) avisa el lanzamiento de la edición especial a todos los anotados en drop_subs.
-// Con tipo "equipo" (migraciones 027, 028 y 050) avisa al equipo: pedido nuevo, gift card, cambio resuelto, reseña o tarea nueva en la caja
+// Con tipo "equipo" (migraciones 027, 028 y 050) avisa al equipo: pedido nuevo, gift card, cambio resuelto, reseña, tarea nueva en la caja
+// o producto con poco stock (088)
 // (la tarea no le llega al dispositivo de quien la cargó). Sin JWT: se valida con x-setto-hook.
 // Con tipo "membresia" (migración 082) avisa al miembro: "¿Querés tu café de hoy?" (Sí / Hoy no) 30 min antes de su horario,
 // y "Tu café llegó" cuando el equipo lo marca entregado.
@@ -87,6 +88,10 @@ async function avisarEquipo(evento: string, id: string) {
     const { data: t } = await sb.from("caja_tareas").select("titulo,asignada,prioridad,creada_por").eq("id", id).maybeSingle();
     if (t) n = { title: `${t.prioridad === "alta" ? "🔴" : "📝"} Tarea nueva de ${t.creada_por}`, body: `${t.titulo}${t.asignada && t.asignada !== "Cualquiera" ? ` · para ${t.asignada}` : ""}`, url: "/caja#tareas", tag: `tarea-${id}` };
     if (t) menos = t.creada_por || "";
+  } else if (evento === "stock") { // migración 088: un producto bajó a poco o se terminó
+    const { data: i } = await sb.from("caja_stock_actual").select("nombre,unidad,cafe,produ").eq("id", id).maybeSingle();
+    const hay = i ? i.cafe + i.produ : 0, u = i && ["g", "ml"].includes(i.unidad) ? " " + i.unidad : "";
+    if (i) n = { title: hay > 0 ? `📦 Queda poco: ${i.nombre}` : `🚨 Se terminó: ${i.nombre}`, body: hay > 0 ? `Quedan ${hay.toLocaleString("es-AR")}${u}.` : "Según el stock no queda nada. Si hay, corregilo con Más → Contar.", url: "/caja#stock", tag: `stock-${id}` };
   }
   if (!n) return new Response("sin aviso", { status: 200 });
   const { data: todas } = await sb.from("staff_push_subs").select("endpoint,p256dh,auth,quien");

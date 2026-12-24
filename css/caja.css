@@ -676,3 +676,18 @@ body.caja.consel{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 .sitem.ins .places.uno .place{flex-direction:row;align-items:center}
 .sitem.ins .places.uno .place .stp{flex:0 0 auto}
 .sitem.ins .places.uno .place .stp button{flex:none;min-width:64px;height:38px}
+
+/* Stock: buscador y categorías */
+.stq{display:flex;align-items:center;gap:8px;background:var(--card);border:1.5px solid color-mix(in srgb,var(--turquesa) 45%,transparent);border-radius:14px;padding:0 12px;margin-bottom:10px}
+.stq:focus-within{border-color:var(--turquesa);box-shadow:0 0 0 3px color-mix(in srgb,var(--turquesa) 18%,transparent)}
+.stq svg{width:19px;height:19px;flex:none;color:var(--turquesa)}
+.stq input{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:1rem;color:var(--ink);padding:11px 0;outline:none}
+.stcats{margin-bottom:12px}
+.stcats .chip small{opacity:.65;font-size:.72rem;margin-left:2px}
+.stcats .chip i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--coral);margin-left:5px;vertical-align:1px}
+.stgrp{margin-bottom:20px}
+.stgrp h2{font-family:var(--display);font-weight:400;font-size:1.15rem;color:var(--turquesa);margin:0 0 8px}
+.stgrp h2 span{font-family:var(--body,inherit);font-size:.78rem;font-weight:600;color:var(--ink-2);margin-left:2px}
+.stfalta{background:var(--card);border:1.5px solid var(--coral);border-radius:18px;padding:12px 14px;display:grid;gap:8px;margin-top:14px}
+.stfalta .chip small{opacity:.7;margin-left:2px}
+.stfalta .chip.no{border-color:var(--coral);background:color-mix(in srgb,var(--coral) 18%,var(--card))}
