@@ -757,7 +757,7 @@
         sb.from("costo_precios").select("id, insumo_id, precio, paquete, fecha, created_at").order("fecha").limit(10000),
         sb.from("costo_recetas").select("*").eq("activo", true),
         sb.from("costo_receta_lineas").select("*"),
-        sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,activo,orden"),
+        sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,oferta_de,activo,orden"),
       ]);
       if (r.some((x) => x.error)) return null;
       const [ins, precios, rec, lin, prods] = r.map((x) => x.data || []);

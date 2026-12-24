@@ -5,7 +5,9 @@
     (si no había ninguno todavía, el primero), así el margen de un día usa los precios de ese día.
   - Costo por unidad de una receta = suma de ingredientes / (rinde × (1 − merma)).
   - Sets: bebida + mochi de la carta. Box de mochis: la suma de los mochis elegidos.
-  - Productos propios del Local (ids "lp:<uuid>"): costo por unidad cargado a mano (migración 087), también por fecha.
+  - Un especial que es oferta de un producto de la carta (oferta_de) usa la receta de ese producto.
+  - Productos propios del Local (ids "lp:<uuid>"): el costo de su receta (migración 091) o, si no tiene o le faltan precios,
+    el cargado a mano (migración 087), también por fecha.
   - Membresía vendida en el Local: los combos que incluye × el costo de "Cafe + Medialuna".
   Uso: const K = CostosCalc.crear(datos); K.en("2026-11-20").item(item) · K.en(null, { [insumo]: precioPorUnidad }).prod(p, "12 oz")
 */
@@ -16,6 +18,12 @@
   const tamanos = (p) => (esSet(p) || esBebida(p) ? ["12 oz", "16 oz"] : [null]);
   const precioDe = (p, tam) => Number(tam ? p["precio_" + String(tam).slice(0, 2)] : p.precio) || 0;
   const enCarta = (p) => p.activo !== false && ["mochi", "dirty", "especial", "set"].includes(p.categoria);
+
+  // un especial que es el mismo producto de la carta al mismo precio: se muestra una sola vez
+  const repetido = (p, prods) => {
+    const o = p.categoria === "especial" && p.oferta_de && prods.find((x) => x.id === p.oferta_de);
+    return !!o && enCarta(o) && tamanos(p).every((t) => precioDe(p, t) === precioDe(o, t));
+  };
 
   // datos = { ins, precios (historial completo de costo_precios), rec (activas), lin, prods, lcostos (local_costos), lprods (local_productos) }
   function crear(datos) {
@@ -36,7 +44,8 @@
     const recPor = (id) => rec.find((r) => r.id === id);
     const prodPor = (id) => prods.find((p) => p.id === id);
     const lineasDe = (rid) => lin.filter((l) => l.receta_id === rid).sort((a, b) => a.orden - b.orden);
-    const recDe = (pid, tam) => rec.find((r) => r.tipo === "producto" && r.product_id === pid && (r.tamano || null) === (tam || null));
+    const recPropia = (pid, tam) => rec.find((r) => r.tipo === "producto" && r.product_id === pid && (r.tamano || null) === (tam || null));
+    const recDe = (pid, tam) => recPropia(pid, tam) || recPropia((prodPor(pid) || {}).oferta_de, tam);
     const unidad = (p) => Number(p.precio) / Number(p.paquete);
     const precioEn = (iid, fecha) => {
       const l = hist[iid]; if (!l || !l.length) return null;
@@ -82,13 +91,19 @@
         const c = recUnit(r.id, []);
         return (porProd[k] = { cost: c.faltan.size && !c.total ? null : c.unit, ok: !c.faltan.size && c.unit != null });
       }
+      // un producto propio del local: receta completa o, si no, el costo a mano
+      function lp(id) {
+        const x = (datos.lprods || []).find((y) => y.id === id), r = x && x.receta_id && recPor(x.receta_id);
+        if (r) { const c = recUnit(r.id, []); if (c.unit > 0 && !c.faltan.size) return c.unit; }
+        return lpCosto(id, fecha);
+      }
       // un ítem vendido (pedido web, comanda del local o entrada de la Caja con productos)
       function item(i) {
         const q = Number(i.qty) || 0;
         if (!i || NO_PROD.includes(i.id)) return { cost: 0, ok: true, skip: true };
         const mem = i.id === "libre" && /^Membres[ií]a .*· (\d+) combos/.exec(i.nombre || "");
         if (mem || /^lp:/.test(i.id || "")) {
-          const u = mem ? (combo ? lpCosto(combo.id, fecha) : null) : lpCosto(i.id.slice(3), fecha);
+          const u = mem ? (combo ? lp(combo.id) : null) : lp(i.id.slice(3));
           return u == null ? { cost: null, ok: false } : { cost: u * q * (mem ? +mem[1] : 1), ok: true };
         }
         const p = prodPor(i.id);
@@ -100,12 +115,12 @@
         } else c = prod(p, i.size || null, i.bebida || null, esSet(p) && Array.isArray(i.mochis) ? i.mochis[0] : null);
         return { cost: c.cost == null ? null : c.cost * q, ok: c.ok && c.cost != null };
       }
-      return (cache[key] = { precioU, prod, item });
+      return (cache[key] = { precioU, prod, item, lp });
     }
     // filas de la carta: cada producto en cada tamaño con su costo, precio y margen
     function carta(calc) {
       calc = calc || en(null);
-      return prods.filter(enCarta).flatMap((p) => tamanos(p).map((t) => {
+      return prods.filter((p) => enCarta(p) && !repetido(p, prods)).flatMap((p) => tamanos(p).map((t) => {
         const c = calc.prod(p, t), pr = precioDe(p, t);
         return { p, t, key: p.id + "|" + (t || ""), cost: c.cost, ok: c.ok, pr, m: c.ok && pr > 0 ? (pr - c.cost) / pr : null };
       }));
@@ -157,5 +172,5 @@
     return { total, mes, tasa: mes > 0 ? total / mes : null, dias };
   }
 
-  window.CostosCalc = { crear, margen, precioPara, esSet, esBebida, tamanos, precioDe, enCarta, NO_PROD, tasaFijos };
+  window.CostosCalc = { crear, repetido, margen, precioPara, esSet, esBebida, tamanos, precioDe, enCarta, NO_PROD, tasaFijos };
 })();

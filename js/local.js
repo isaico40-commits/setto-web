@@ -145,7 +145,7 @@
       sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img,oferta_de").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "personalizacion").maybeSingle(),
       sb.from("caja_socios").select("nombre,activo").order("orden"),
-      sb.from("local_productos").select("id,nombre,precio,orden").eq("activo", true).order("orden"),
+      sb.from("local_productos").select("id,nombre,precio,orden,receta_id").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "finde").maybeSingle(),
       sb.from("settings").select("value").eq("key", "club").maybeSingle(),
       sb.from("settings").select("value").eq("key", "local_categorias").maybeSingle(),
@@ -206,8 +206,8 @@
       const r = await Promise.all([
         T("costo_insumos", "id, nombre"), T("costo_precios", "id, insumo_id, precio, paquete, fecha, created_at").order("fecha", { ascending: false }).limit(5000),
         T("costo_recetas", "*").eq("activo", true), T("costo_receta_lineas", "*").limit(5000),
-        T("products", "id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,activo"),
-        T("costo_fijos", "monto").eq("activo", true), T("caja_medios", "id, comision_pct"), T("local_costos", "lp_id, costo, fecha, created_at").limit(5000), T("local_productos", "id, nombre"),
+        T("products", "id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,oferta_de,activo"),
+        T("costo_fijos", "monto").eq("activo", true), T("caja_medios", "id, comision_pct"), T("local_costos", "lp_id, costo, fecha, created_at").limit(5000), T("local_productos", "id, nombre, receta_id"),
       ]);
       const [ins, precios, rec, lin, prods] = r.slice(0, 5).map(fail), [fj, med, lc, lp] = r.slice(5).map((x) => (x.error ? [] : x.data || []));
       // comandas de los días anteriores, de a 1000 (tope de la API)
@@ -272,7 +272,7 @@
       ${fila("gc", "Comisiones", "QR y tarjeta", menos(A.com), pctT(A.com, A.bruto))}
       ${fila("tot neta" + (A.neta < 0 ? " rojo" : ""), `Ganancia neta${est ? "*" : ""}`, "", m(A.neta), pctT(A.neta, A.bruto))}
       ${F > 0 ? fila("gf", "Costos fijos del día", "alquiler, luz y demás, lo del mes ÷ 30", menos(F), pctT(F, A.bruto)) + fila("tot fin" + (final < 0 ? " rojo" : ""), `${final < 0 ? "Falta para cubrir los fijos" : "Te queda"}${est ? "*" : ""}`, "", m(final), pctT(final, A.bruto)) : ""}
-      ${est ? `<p class="gfalta">* Estimado. Falta el costo de: ${esc(faltan.join(", "))} (${money(A.sin)} de lo cobrado). ${A.pct == null ? "Todavía no hay costos para estimarlo." : `Mientras tanto uso el ${Math.round(A.pct * 100)}% de costo del resto.`} <a href="caja.html#costos/local">Cargar costos ›</a></p>` : ""}
+      ${est ? `<p class="gfalta">* Estimado. Falta el costo de: ${esc(faltan.join(", "))} (${money(A.sin)} de lo cobrado). ${A.pct == null ? "Todavía no hay costos para estimarlo." : `Mientras tanto uso el ${Math.round(A.pct * 100)}% de costo del resto.`} <a href="caja.html#costos/local">Cargar recetas ›</a></p>` : ""}
       ${prods.length ? `<details class="gdet"${S.ganDet.prods ? " open" : ""} data-gdet="prods"><summary>Ver por producto</summary><table class="gtab"><thead><tr><th>Producto</th><th>Vendido</th><th>Costo</th><th>Deja</th></tr></thead><tbody>${prods.map(([n, x]) => `<tr><td>${x.q}× ${esc(n)}</td><td class="num">${money(x.v)}</td>${x.ok ? `<td class="num">${money(x.c)}</td><td class="num">${money(x.v - x.c)}</td>` : `<td colspan="2" class="sc">sin costo</td>`}</tr>`).join("")}</tbody></table></details>` : ""}
       ${prom}
       <p class="kpinote">Solo ventas cobradas en el Local. Pedidos web, cafeterías y gastos de la Caja se ven en Caja → Dashboard. No incluye sueldos ni retiros.</p></details>`;
@@ -616,10 +616,13 @@
       ${conCat ? `<div class="og" id="lCatBox" ${L.gestion || L.guardar ? "" : "hidden"}><span class="eyebrow">Categoría</span>${catChips(L.cat, "lcat")}</div>` : ""}
       ${fijo ? `<p class="hintp">El precio de los productos guardados se cambia con “✎ Ordenar”.</p>` : ""}
       <div class="oadd"><button class="btn solid big" data-lok>${L.gestion ? "Guardar" : `${L.idx != null ? "Guardar" : "Agregar"} · <span class="num" id="lTot">${money((parseMoney(L.precio) || 0) * L.qty)}</span>`}</button></div>
+      ${L.gestion ? `<div class="lprec"><button class="btn" data-lreceta>${!L.lp ? "Guardar y cargar la receta" : (findLp(L.lp) || {}).receta_id ? "Ver o cambiar la receta" : "Cargar la receta"}</button>
+        <p class="hintp">${L.lp && (findLp(L.lp) || {}).receta_id ? "Tiene receta: cada venta descuenta sus ingredientes del stock." : "Con receta, cada venta descuenta sus ingredientes del stock y se calcula cuánto te cuesta."}</p></div>` : ""}
       ${L.gestion && L.lp ? `<button class="linkbtn danger" data-lhide>Ocultar de la lista</button>` : L.idx != null ? `<button class="linkbtn danger" data-ldel>Sacar de la comanda</button>` : ""}`);
     if (!L.nombre && $("#lNom")) $("#lNom").focus();
   }
-  async function confirmarLibre() {
+  // receta: después de guardar abre su receta en la Caja
+  async function confirmarLibre(receta) {
     const nombre = ($("#lNom").value || "").replace(/\s+/g, " ").trim().slice(0, 40), precio = parseMoney($("#lPre").value);
     if (!nombre) { toast("Poné el nombre"); return $("#lNom").focus(); }
     if (!(precio >= 1 && precio <= 10000000)) { toast("Poné el precio"); return $("#lPre").focus(); }
@@ -634,6 +637,7 @@
       } catch (e) { if (ok) ok.disabled = false; return toast(e.message); }
       const it = { k: "lp:" + lp.id, x: lp };
       if (L.cat && catDe(it, catsCfg()) !== L.cat) await moverA(it.k, L.cat);
+      if (receta) { location.href = "caja.html#costos/local/" + lp.id; return; }
       if (L.gestion) { closeSheet(); toast(`${lp.nombre}: ${money(lp.precio)}`); return vTickear(); }
     }
     const l = lp ? { id: "lp:" + lp.id, tipo: "lp", lp: lp.id, nombre: lp.nombre, precio: lp.precio, qty: L.qty, nota } : { id: "libre", tipo: "libre", nombre, precio, qty: L.qty, nota };
@@ -1414,6 +1418,7 @@
     if (L) {
       if (d.lq) { L.qty = Math.max(1, Math.min(50, L.qty + +d.lq)); const s = $("#sheet .stepper b"); if (s) s.textContent = L.qty; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); return; }
       if (d.lok !== undefined) return confirmarLibre();
+      if (d.lreceta !== undefined) return confirmarLibre(true);
       if (d.ldel !== undefined) { S.ticket.splice(L.idx, 1); guardarTicket(); closeSheet(); return redrawTicket(); }
       if (d.lhide !== undefined) {
         if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Ocultarlo? Tocá de nuevo"; return; }
