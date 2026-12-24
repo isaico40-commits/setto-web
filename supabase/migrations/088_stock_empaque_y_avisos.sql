@@ -87,8 +87,7 @@ exception when others then
   raise warning 'empaque: %', sqlerrm; return null; -- el empaque nunca frena una venta
 end $$;
 revoke all on function public.caja_venta_empaque() from public, anon, authenticated;
-drop trigger if exists caja_venta_stock_empaque on public.caja_movimientos;
-create trigger caja_venta_stock_empaque after insert or update on public.caja_movimientos
+create or replace trigger caja_venta_stock_empaque after insert or update on public.caja_movimientos
   for each row execute function public.caja_venta_empaque();
 
 -- Pedidos web entregados (si el pedido deja de estar entregado, pedido_a_caja anula todo lo que empieza con pedido:<id>)
@@ -101,8 +100,7 @@ exception when others then
   raise warning 'empaque: %', sqlerrm; return null;
 end $$;
 revoke all on function public.pedido_empaque() from public, anon, authenticated;
-drop trigger if exists pedido_empaque on public.orders;
-create trigger pedido_empaque after update of status on public.orders
+create or replace trigger pedido_empaque after update of status on public.orders
   for each row when (new.status = 'entregado' and old.status is distinct from 'entregado')
   execute function public.pedido_empaque();
 
@@ -133,7 +131,6 @@ exception when others then
   return null; -- un aviso que falla nunca frena nada
 end $$;
 revoke all on function public.caja_stock_aviso() from public, anon, authenticated;
-drop trigger if exists caja_stock_aviso on public.caja_stock_mov;
-create trigger caja_stock_aviso after insert on public.caja_stock_mov
+create or replace trigger caja_stock_aviso after insert on public.caja_stock_mov
   for each row when (new.delta < 0 and new.motivo <> 'traslado')
   execute function public.caja_stock_aviso();
