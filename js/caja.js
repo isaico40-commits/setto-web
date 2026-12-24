@@ -1034,11 +1034,12 @@
       await loadAll(); if (S.view === "stock") vStock();
     } catch (_) { S.unif = false; }
   }
-  /* Con cuánto es "poco": lo que se puso a mano o, si no, 20 descartables / 2 mochis de la carta
-     (mismos números que caja_stock_poco en la migración 088). Lo que nunca se cargó no avisa. */
+  /* Con cuánto es "poco": lo que se puso a mano o, si no, 20 descartables / 2 mochis de la carta / un cuarto
+     del paquete en g o ml (mismos números que caja_stock_poco en la migración 090). Lo que nunca se cargó no avisa. */
   const POCO = { desc: 20, mochi: 2, mat: 0 };
   const enCarta = (i) => (S.prods || []).some((p) => p.activo && (S.stockDe || {})[p.id] === i.id);
-  const pocoDe = (i) => { const c = catDe(i); return i.minimo > 0 ? i.minimo : c === "mochi" && !enCarta(i) ? 0 : POCO[c]; };
+  const pocoMat = (ins) => (ins && ins.unidad !== "u" ? Math.round((Number(ins.paquete) || 0) * 0.25) : POCO.mat);
+  const pocoDe = (i) => { const c = catDe(i); return i.minimo > 0 ? i.minimo : c === "mochi" && !enCarta(i) ? 0 : c === "mat" ? pocoMat(insDe(i)) : POCO[c]; };
   const poco = (i) => (i.minimo > 0 || (i.actualizado && (catDe(i) !== "mochi" || enCarta(i)))) && i.cafe + i.produ <= pocoDe(i);
   const priDe = (i) => (poco(i) ? `<span class="pri urg">${i.cafe + i.produ <= 0 ? "falta" : "poco"}</span>` : "");
   const faltantes = () => S.stock.filter((i) => i.activo && poco(i)).sort((a, b) => (a.cafe + a.produ > 0) - (b.cafe + b.produ > 0) || porNombre(a, b));
@@ -1273,7 +1274,7 @@
         <label class="fl" id="isCNw" ${F.cat === "+" ? "" : "hidden"}><span>Nombre de la categoría nueva</span><input id="isCN" value="${esc(F.catN)}" maxlength="40" placeholder="Ej: Limpieza"></label>
         <div class="fl"><span>Se cuenta en</span><div class="seg">${[["g", "gramos"], ["ml", "ml"], ["u", "unidades"]].map(([u, l]) => `<button type="button" data-iu="${u}" aria-pressed="${F.unidad === u}" ${conPrecio && u !== ins.unidad ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
         <label class="fl"><span>Viene en paquete de (${F.unidad === "u" ? "unidades" : F.unidad})</span><input id="isP" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.paquete)}" placeholder="${F.unidad === "u" ? "Ej: 50" : "Ej: 1000"}"></label>
-        <label class="fl"><span>Avisar para reponer cuando queden</span><input id="isM" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.minimo)}" placeholder="${cat === "desc" ? `Vacío = ${POCO.desc}` : "Vacío = avisa cuando se termina"}"></label>
+        <label class="fl"><span>Avisar para reponer cuando queden</span><input id="isM" type="number" inputmode="decimal" min="0" step="any" value="${esc(F.minimo)}" placeholder="${cat === "desc" ? `Vacío = ${POCO.desc}` : F.unidad === "u" ? "Vacío = avisa cuando se termina" : "Vacío = un cuarto del paquete"}"></label>
         ${uSeg(tmp, F.mu).replace(/data-a="u"/g, 'data-imu="1"')}
         <p class="hintp">${it ? "El nombre y el paquete son los mismos que en Costos: si los cambiás acá, cambian allá." : "Se crea también en Costos → Insumos, para cargarle el precio."}</p>
         <p class="err" id="iserr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
@@ -1427,9 +1428,16 @@
         <button class="btn" data-csolo>Solo tildar</button><button class="btn solid" data-cgasto>Cargar gasto</button></div></div></div>` : ""}`;
     document.body.classList.toggle("consel", !!nsel);
   }
+  // lo que anotó solo el stock (migración 090): cuánto hay ahora, no cuando se anotó
+  const cStock = (c) => {
+    const m = /^stock:([0-9a-f-]{36}):/i.exec(c.legacy_id || ""), i = m && S.stock.find((x) => x.id === m[1]);
+    if (!i) return c.creada_por;
+    const h = i.cafe + i.produ, n = nomDe(i), de = lugKey(n) === lugKey(c.item) ? "" : " de " + n;
+    return h <= 0 ? `no queda${de}` : poco(i) ? `quedan ${sfmt(i, h)}${de}` : `ya hay ${sfmt(i, h)}${de}`;
+  };
   function cRow(c) {
     const done = c.estado === "comprado", sel = !done && S.csel.has(c.id);
-    const sub = [c.cantidad, done ? c.donde : null, done ? `comprado por ${c.comprada_por || ""}${c.comprada_at ? " " + cuando(c.comprada_at) : ""}` : c.creada_por, done && c.movimiento_id ? "gasto cargado" : null].filter(Boolean).join(" · ");
+    const sub = [c.cantidad, done ? c.donde : null, done ? `comprado por ${c.comprada_por || ""}${c.comprada_at ? " " + cuando(c.comprada_at) : ""}` : cStock(c), done && c.movimiento_id ? "gasto cargado" : null].filter(Boolean).join(" · ");
     return `<div class="it ${done ? "done" : ""} ${sel ? "sel" : ""}"><button class="ck ${done || sel ? "on" : ""}" data-cck="${c.id}" aria-pressed="${sel}" aria-label="${done ? "Volver a la lista" : sel ? "Soltar" : "Elegir"}">${done || sel ? "✓" : ""}</button>
       <button class="t" data-copen="${c.id}"><b>${esc(c.item)}</b><span>${esc(sub)}</span></button>${c.urgente && !done ? '<span class="pri urg">Urgente</span>' : ""}</div>`;
   }
