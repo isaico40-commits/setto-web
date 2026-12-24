@@ -27,7 +27,7 @@
   const PUBLICA = !/^\/panel/.test(location.pathname);
   const sb = DEMO ? null : window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
     global: { fetch: conLimite },
-    auth: PUBLICA ? { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, lock: (_n, _t, fn) => fn() } : {},
+    auth: PUBLICA ? { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, lock: (_n, _t, fn) => fn() } : { lock: window.settoCandado },
   });
 
   /* Leaderboard del Club: suma por celular, nombre de customers (o el de la última compra) y sellos actuales */

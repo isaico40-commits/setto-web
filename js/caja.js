@@ -14,7 +14,7 @@
     app.innerHTML = `<div class="loginwrap"><div class="loginbox"><h1 class="ph1">Caja</h1><p>La caja necesita la base de Supabase configurada en <b>js/config.js</b>. No funciona en modo demo.</p></div></div>`;
     return;
   }
-  const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { lock: window.settoCandado } });
 
   /* ---------- formatos ---------- */
   const fmt = (n, dec) => {
