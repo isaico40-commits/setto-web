@@ -141,7 +141,18 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 @keyframes llega{0%{box-shadow:0 0 0 0 var(--coral)}60%{box-shadow:0 0 0 10px transparent}100%{box-shadow:var(--sombra-chica)}}
 .bc.tarde{border-color:#c0562f;box-shadow:3px 3px 0 #c0562f}
 .bc.lista{background:color-mix(in srgb,var(--menta) 55%,var(--card));box-shadow:none;border-style:dashed}
-.bc .bh{display:flex;align-items:baseline;gap:8px}
+.bc .bhr{display:flex;align-items:center;gap:4px;margin:-4px -8px 0 0}
+.bc .bh{display:flex;align-items:baseline;gap:8px;flex:1;min-width:0}
+/* menú ⋯ de la comanda */
+.mas{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:none;color:var(--turquesa);display:grid;place-items:center;padding:0}
+.mas:hover,.mas[aria-expanded="true"]{background:color-mix(in srgb,var(--turquesa) 14%,transparent)}
+.masmenu{position:fixed;z-index:45;width:min(240px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;background:var(--card);border:var(--line);border-radius:18px;padding:6px;box-shadow:0 10px 30px rgba(31,28,24,.22)}
+.masmenu[hidden]{display:none}
+.masmenu button{display:block;width:100%;border:0;background:none;text-align:left;border-radius:12px;padding:11px 12px;font-weight:600;font-size:.95rem;color:var(--ink)}
+.masmenu button:hover,.masmenu button:focus-visible{background:color-mix(in srgb,var(--turquesa) 12%,transparent)}
+.masmenu .danger{color:#9b2c2c;margin-top:6px;position:relative}
+.masmenu .danger::before{content:"";position:absolute;left:8px;right:8px;top:-3.5px;border-top:1px solid color-mix(in srgb,var(--turquesa) 22%,transparent)}
+.anbtn{background:#9b2c2c;border-color:#9b2c2c;color:#fff}
 .bc .bn{font-family:var(--display);font-size:2rem;line-height:1}
 .bc .bnom{font-weight:700;font-size:1.05rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bc .bt{margin-left:auto;font-size:.8rem;font-weight:700;color:var(--ink-2)}
@@ -185,6 +196,7 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .hp{display:grid;justify-items:end}
 .hp small{font-size:.72rem;color:var(--ink-2)}
 @media (max-width:560px){.he{display:none}.hlist li > button[data-com]{grid-template-columns:auto 1fr auto}}
+@media (max-width:560px){.hlist li:has(.mas):has([data-cobrarc]){flex-wrap:wrap;padding-bottom:10px}.hlist li > button[data-com]{flex:1 1 0}.hlist li > [data-cobrarc]{order:2;flex:1 0 100%;margin-left:6px}}
 
 /* ---------- ticket impreso ---------- */
 #print{display:none}
@@ -262,7 +274,7 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 .clubbtn{white-space:nowrap}
 
 /* ---------- Pedidos: comandas abiertas con detalle, total y pago ---------- */
-.pd .bh{all:unset;cursor:pointer;display:flex;align-items:baseline;gap:8px}
+.pd .bh{all:unset;cursor:pointer;display:flex;align-items:baseline;gap:8px;flex:1;min-width:0}
 .pd li{grid-template-columns:34px 1fr auto}
 .pd li .ip{font-size:.86rem;color:var(--ink-2);white-space:nowrap}
 .pdtot{display:flex;align-items:baseline;justify-content:flex-end;gap:10px;border-top:1.5px dashed color-mix(in srgb,var(--turquesa) 35%,transparent);padding-top:8px}

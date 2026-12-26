@@ -341,7 +341,7 @@
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span>`;
     ({ tickear: vTickear, pedidos: vPedidos, hoy: vHoy, membresias: vMembresias })[S.view]();
   }
-  function go(v) { S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); if (v === "membresias" && M.cargado) loadMembresias().then(() => { if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }); }
+  function go(v) { closeMenu(); S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); if (v === "membresias" && M.cargado) loadMembresias().then(() => { if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }); }
 
   /* ---------- TICKEAR ---------- */
   function tileHtml(p) {
@@ -710,7 +710,7 @@
   function cardPedido(c) {
     const m = mins(c.created_at), nueva = !S.vistas.has(c.id), ab = abierta(c);
     return `<article class="bc pd ${ab ? "" : "cerrada"}${ab && m >= 10 ? " tarde" : ""}${nueva && ab ? " nueva" : ""}">
-      <button class="bh" data-com="${c.id}" title="Ver detalle"><b class="bn num">#${c.numero}</b><span class="bnom">${esc(c.nombre || "")}</span><span class="bt num" title="${hora(c.created_at)}">${ab ? (m < 1 ? "recién" : m + " min") : hora(c.entregada_at || c.created_at)}</span></button>
+      <div class="bhr"><button class="bh" data-com="${c.id}" title="Ver detalle"><b class="bn num">#${c.numero}</b><span class="bnom">${esc(c.nombre || "")}</span><span class="bt num" title="${hora(c.created_at)}">${ab ? (m < 1 ? "recién" : m + " min") : hora(c.entregada_at || c.created_at)}</span></button>${masBtn(c)}</div>
       <ul>${(c.items || []).map((i) => `<li><b class="num">${i.qty}×</b><div><b>${esc(i.nombre)}${i.size ? ` <small>${esc(i.size)}</small>` : ""}</b>${i.detalle ? `<span>${esc(i.detalle)}</span>` : ""}${i.nota ? `<em>“${esc(i.nota)}”</em>` : ""}</div><span class="ip num">${money(i.subtotal)}</span></li>`).join("")}</ul>
       ${c.nota ? `<p class="bnota">“${esc(c.nota)}”</p>` : ""}
       <div class="pdtot">${c.descuento ? `<span class="muted">Desc. −${money(c.descuento)}</span>` : ""}<span>Total</span><b class="num">${money(c.total)}</b></div>
@@ -731,6 +731,50 @@
       ${cerradas.length ? `<h2 class="h2">Entregados hace poco <small>${cerradas.length}</small></h2><div class="bgrid listas">${cerradas.map(cardPedido).join("")}</div>` : ""}
     </div>`;
     ab.forEach((c) => S.vistas.add(c.id));
+    syncMenu();
+  }
+
+  /* ---------- menú ⋯ de cada comanda (Pedidos y Hoy): lo mismo que hay en el detalle, a la vista ---------- */
+  // va suelto en el body y no adentro de la tarjeta: la lista se redibuja sola cada tanto y no tiene que cerrarse
+  let menuId = null;
+  const masBtn = (c) => `<button class="mas" data-mas="${c.id}" aria-haspopup="menu" aria-expanded="false" title="Más opciones" aria-label="Más opciones de la comanda #${c.numero}"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></button>`;
+  function menuHtml(c) {
+    const it = (attr, t, cls = "") => `<button role="menuitem" class="${cls}" ${attr}>${t}</button>`;
+    return [
+      it(`data-com="${c.id}"`, "Ver detalle"),
+      c.pagado ? it(`data-cambpago="${c.id}"`, "Cambiar forma de pago") : it(`data-cobrarc="${c.id}"`, "Cobrar"),
+      arcaOn() && c.pagado && (c.factura_estado === "pendiente" || c.factura_estado === "error") ? it(`data-arcaemit="${c.id}"`, "Emitir factura") : "",
+      !c.phone && !S.falta065 ? it(`data-comclub="${c.id}"`, "Sumar al Setto Club") : "",
+      it(`data-reimp="${c.id}"`, "Imprimir comanda"),
+      it(`data-reimpcli="${c.id}"`, "Ticket del cliente"),
+      abierta(c) ? it(`data-est="${c.id}:entregada"`, "Marcar entregado") : it(`data-est="${c.id}:barra"`, "Reabrir"),
+      it(`data-pedanular="${c.id}"`, "Anular comanda", "danger"),
+    ].join("");
+  }
+  function closeMenu(foco) {
+    if (!menuId) return;
+    const b = $(`#view [data-mas="${menuId}"]`); menuId = null; $("#masMenu").hidden = true;
+    if (b) { b.setAttribute("aria-expanded", "false"); if (foco) b.focus(); }
+  }
+  function openMenu(id) { menuId = id; syncMenu(); const f = $("#masMenu button"); if (menuId && f) f.focus({ preventScroll: true }); }
+  // pone el menú al lado de su botón; si la comanda ya no está a la vista, lo cierra
+  function syncMenu() {
+    if (!menuId) return;
+    const c = S.comandas.find((x) => x.id === menuId), b = $(`#view [data-mas="${menuId}"]`), m = $("#masMenu"), r = b && b.getBoundingClientRect();
+    if (!c || !b || r.bottom < 0 || r.top > innerHeight) return closeMenu();
+    const h = menuHtml(c); if (m._h !== h) { m.innerHTML = h; m._h = h; }
+    m.setAttribute("aria-label", `Opciones de la comanda #${c.numero}`); m.hidden = false; b.setAttribute("aria-expanded", "true");
+    const alto = m.offsetHeight, abajo = r.bottom + 6 + alto <= innerHeight - 8;
+    m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + "px";
+    m.style.top = Math.max(8, abajo ? r.bottom + 6 : Math.min(r.top - 6 - alto, innerHeight - alto - 8)) + "px";
+  }
+  function anularSheet(id) {
+    const c = S.comandas.find((x) => x.id === id); if (!c) return;
+    openSheet(`<div class="sh"><h3>Anular comanda #${c.numero}${c.nombre ? " · " + esc(c.nombre) : ""}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <p class="muted">${money(c.total)} · ${c.pagado ? `cobrada con ${esc(c.pago || "")}. La venta se saca de la Caja y los productos vuelven al stock.` : "sin cobrar."}</p>
+      <label class="f">¿Por qué se anula?<input class="inp" id="anMot" maxlength="140" placeholder="Ej. se cargó dos veces" autocomplete="off"></label>
+      <button class="btn big wide anbtn" data-anular="${c.id}">Anular${c.pagado ? " y sacar de la caja" : ""}</button>`);
+    $("#anMot").focus();
   }
 
   /* ---------- HOY ---------- */
@@ -754,9 +798,10 @@
           <b class="num">#${c.numero}</b><span class="hn">${esc(c.nombre || "Sin nombre")}<small>${hora(c.created_at)} · ${(c.items || []).reduce((a, i) => a + i.qty, 0)} prod. · ${esc(c.registro)}</small></span>
           <span class="he e-${c.estado}">${{ barra: "Abierto", lista: "Abierto", entregada: "Entregado", anulada: "Anulada" }[c.estado]}</span>
           <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(c.pago || "") + (c.factura_estado === "emitida" ? " · Factura C" : factPend(c) ? " · factura pendiente" : "") : "Sin cobrar"}</small></span></button>
-          ${c.estado !== "anulada" && !c.pagado ? `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>` : ""}</li>`).join("") || `<li class="muted" style="padding:16px">Todavía no hay comandas hoy.</li>`}</ul>
+          ${c.estado !== "anulada" && !c.pagado ? `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>` : ""}${c.estado !== "anulada" ? masBtn(c) : ""}</li>`).join("") || `<li class="muted" style="padding:16px">Todavía no hay comandas hoy.</li>`}</ul>
       <p class="kpinote">Lo cobrado ya está en la Caja como “Venta en el local”. Si anulás una comanda cobrada, la entrada de la Caja se anula y los mochis vuelven al stock.</p>
     </div>`;
+    syncMenu();
   }
   function arcaPendHtml() {
     if (!arcaOn()) return "";
@@ -1286,7 +1331,13 @@
     S.print[k] = e.target.checked; ls.set("setto-local-print", S.print);
   });
   document.addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.gdet; if (k) { S.ganDet[k] = e.target.open; ls.set("setto-local-gan", S.ganDet); } }, true);
+  addEventListener("scroll", syncMenu, { passive: true }); addEventListener("resize", syncMenu);
   document.addEventListener("keydown", (e) => {
+    if (menuId) {
+      if (e.key === "Escape") { e.preventDefault(); return closeMenu(true); }
+      if (e.key === "Tab") return closeMenu(true);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const l = [...document.querySelectorAll("#masMenu button")], i = l.indexOf(document.activeElement); l[(i + (e.key === "ArrowDown" ? 1 : -1) + l.length) % l.length].focus(); return; }
+    }
     if (e.key === "Escape" && !$("#sheet").hidden && $("#sheet [data-close]")) closeSheet();
     if (e.key === "Enter" && ["lNom", "lPre", "lNota"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-lok]"); if (b && !b.disabled) b.click(); return; }
     if (e.key === "Enter" && ["tkCod", "tkCodTel"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-codok]"); if (b && !b.disabled) b.click(); return; }
@@ -1295,6 +1346,8 @@
     if (e.key === "Enter" && e.target.id === "cCon") { e.preventDefault(); const b = $("[data-cobok]"); if (b && !b.disabled) b.click(); }
   });
   document.addEventListener("click", async (e) => {
+    // con el menú abierto, un toque afuera solo lo cierra (no dispara Cobrar ni Entregado sin querer)
+    if (menuId) { const mas = e.target.closest("[data-mas]"), otro = mas && mas.dataset.mas !== menuId, adentro = e.target.closest("#masMenu"); if (adentro && !e.target.closest("button")) return; closeMenu(); if (!adentro && !otro) return; }
     if (e.target.id === "sheetBg") { if ($("#sheet [data-close]")) closeSheet(); return; }
     const b = e.target.closest("button"); if (!b || b.disabled) return;
     const d = b.dataset;
@@ -1440,6 +1493,9 @@
     if (d.est) { const [id, est] = d.est.split(":"); b.disabled = true; const c = await rpc("local_estado", { p_id: id, p_estado: est }, (x) => (est === "entregada" ? `#${x.numero} entregado ✓` : `#${x.numero} reabierto`)); if (c && !$("#sheet").hidden) closeSheet(); return render(); }
     if (d.reimp) { const c = S.comandas.find((x) => x.id === d.reimp); if (c) imprimir(c, "comanda"); return; }
     if (d.reimpcli) { const c = S.comandas.find((x) => x.id === d.reimpcli); if (c) imprimir(c, "cliente"); return; }
+    if (d.mas) return openMenu(d.mas);
+    if (d.pedanular) return anularSheet(d.pedanular);
+    if (d.comclub) { comandaSheet(d.comclub); const i = $("#cTel"); if (i) i.focus(); return; }
     if (d.com) return comandaSheet(d.com);
     if (d.canje) return canjear(d.canje, b);
     if (d.clubc) {
