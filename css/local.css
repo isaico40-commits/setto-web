@@ -400,6 +400,27 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 
 .lprec{display:grid;gap:4px;margin-top:10px;text-align:center}
 
+/* qué descuenta del stock un producto del local */
+.tnv{display:block;color:#a3392f;font-weight:600;font-size:.74rem}
+.vin{display:grid;gap:8px;border:1.5px solid color-mix(in srgb,var(--turquesa) 35%,transparent);border-radius:16px;padding:12px}
+.vin[hidden]{display:none}
+.vin .hintp,.vinp{margin:0}
+.vinp{font-size:.9rem}
+#vPie,#vOps{display:grid;gap:6px}
+.vin .inp{width:100%;min-width:0;padding:10px 12px;font-size:1rem}
+.vinl>div{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:6px;align-items:center;min-height:52px;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 18%,transparent)}
+.vinl>div>span{font-weight:600;overflow-wrap:anywhere}
+.vinl label{display:flex;align-items:center;gap:9px}
+.vinl label .inp{width:72px;height:44px;text-align:center;padding:0 6px}
+.vinl label small{width:18px;color:var(--ink-2)}
+.vinl .x{width:44px;height:44px}
+.vint{color:var(--ink-2);font-size:.78rem}
+.vino{display:grid;max-height:300px;overflow-y:auto}
+.vino button{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px;padding:6px 4px;border:0;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 14%,transparent);background:none;text-align:left}
+.vino b{display:block;font-size:.95rem}
+.vino small{color:var(--ink-2);font-size:.78rem}
+.vino i{font-style:normal;font-size:1.2rem;color:var(--turquesa)}
+
 /* reponer (proveedor de facturas) */
 .rp{padding:12px 0;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 18%,transparent)}
 .rpn{display:block;font-family:var(--display);font-weight:400;font-size:1.15rem;margin-bottom:6px}

@@ -6,7 +6,8 @@
     y #hoy (comandas del día). La vieja #barra abre #pedidos.
   - Categorías del mostrador: settings.local_categorias = { cats: [{id, nombre}], asign: { "p:<id>" | "lp:<id>": cat } }.
     Sin ajuste, cada producto cae en su categoría por defecto (catDefault). Se editan con "✎ Ordenar" (sin migración).
-  - Categoría "Local": productos que no están en la web (facturas, etc., tabla local_productos, migración 062)
+  - Categoría "Local": productos que no están en la web (facturas, etc., tabla local_productos, migración 062).
+    Al crearlos o editarlos se elige qué descuentan del stock: recetas, mochis o insumos (migración 093)
     y "Otro" para cargar uno suelto con nombre y precio a mano.
   - Setto Club en el mostrador (migración 065): celular opcional en la comanda. Al quedar cobrada suma el sello sola
     (mismas reglas que la web); si se anula, lo descuenta. El premio se canjea a mano con "Canjear" (redeem_reward).
@@ -153,7 +154,7 @@
       sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img,oferta_de").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "personalizacion").maybeSingle(),
       sb.from("caja_socios").select("id,nombre,activo").order("orden"),
-      sb.from("local_productos").select("id,nombre,precio,orden,receta_id").eq("activo", true).order("orden"),
+      sb.from("local_productos").select("*").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "finde").maybeSingle(),
       sb.from("settings").select("value").eq("key", "club").maybeSingle(),
       sb.from("settings").select("value").eq("key", "local_categorias").maybeSingle(),
@@ -215,16 +216,16 @@
         T("costo_insumos", "id, nombre"), T("costo_precios", "id, insumo_id, precio, paquete, fecha, created_at").order("fecha", { ascending: false }).limit(5000),
         T("costo_recetas", "*").eq("activo", true), T("costo_receta_lineas", "*").limit(5000),
         T("products", "id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,oferta_de,activo"),
-        T("costo_fijos", "monto").eq("activo", true), T("caja_medios", "id, comision_pct"), T("local_costos", "lp_id, costo, fecha, created_at").limit(5000), T("local_productos", "id, nombre, receta_id"),
+        T("costo_fijos", "monto").eq("activo", true), T("caja_medios", "id, comision_pct"), T("local_costos", "lp_id, costo, fecha, created_at").limit(5000), T("local_productos", "*"), T("caja_stock_items", "id, product_id"),
       ]);
-      const [ins, precios, rec, lin, prods] = r.slice(0, 5).map(fail), [fj, med, lc, lp] = r.slice(5).map((x) => (x.error ? [] : x.data || []));
+      const [ins, precios, rec, lin, prods] = r.slice(0, 5).map(fail), [fj, med, lc, lp, stk] = r.slice(5).map((x) => (x.error ? [] : x.data || []));
       // comandas de los días anteriores, de a 1000 (tope de la API)
       const prev = [];
       for (let i = 0; ; i += 1000) {
         const x = fail(await T("comandas", "id, dia, items, subtotal, total, pago, pagos, cuenta_id, pagado, estado").eq("pagado", true).neq("estado", "anulada").gte("dia", restaDias(dia, DIAS_PROM)).lt("dia", dia).order("created_at").order("id").range(i, i + 999));
         prev.push(...x); if (x.length < 1000) break;
       }
-      G.K = CostosCalc.crear({ ins, precios, rec, lin, prods, lcostos: lc, lprods: lp });
+      G.K = CostosCalc.crear({ ins, precios, rec, lin, prods, lcostos: lc, lprods: lp, stock: stk });
       G.fijos = fj.reduce((a, f) => a + (Number(f.monto) || 0), 0) / 30;
       G.com = Object.fromEntries(med.map((m) => [m.id, Number(m.comision_pct) || 0]));
       G.prev = prev; G.dia = dia; G.ok = true; G.err = ""; G.at = Date.now();
@@ -375,7 +376,7 @@
       <section class="pos-l">
         <div class="catsrow"><button class="icbtn cscroll" data-cscroll="-1" aria-label="Ver categorías anteriores" hidden>‹</button><div class="cats" role="tablist">${hay.map((c) => `<button role="tab" data-cat="${esc(c.id)}" aria-selected="${c.id === S.cat}">${esc(c.nombre)}${S.editCats ? ` <small class="num">${por.get(c.id).length}</small>` : ""}</button>`).join("")}</div><button class="icbtn cscroll" data-cscroll="1" aria-label="Ver más categorías" hidden>›</button>
           <button class="btn sm catsed" data-catsedit aria-pressed="${S.editCats}">${S.editCats ? "Listo" : "✎ Ordenar"}</button></div>
-        ${S.editCats ? `<div class="edbar"><span>Tocá un producto para pasarlo a otra categoría${S.lprods.length ? " o cambiarle el precio" : ""}.</span><button class="btn sm" data-catsman>Categorías…</button></div>` : ""}
+        ${S.editCats ? `<div class="edbar"><span>Tocá un producto para pasarlo a otra categoría${S.lprods.length ? ", cambiarle el precio o lo que descuenta" : ""}.</span><button class="btn sm" data-catsman>Categorías…</button></div>` : ""}
         ${S.falta062 && S.cat === "otros" ? `<p class="muted">Para cargar productos que no están en la web falta correr <b>supabase/migrations/062_local_productos_propios.sql</b>.</p>` : ""}
         <div class="tiles">${lista.map((it) => (it.p ? tileHtml(it.p) : lpTileHtml(it.x))).join("")}${S.falta062 ? "" : `<button class="tile lp otro" data-otro><span class="tn">＋ Otro producto</span><span class="tp">${S.editCats ? "Cargar uno nuevo en esta categoría" : "Nombre y precio a mano"}</span></button>`}</div>
       </section>
@@ -406,7 +407,7 @@
   window.addEventListener("resize", catsFlechas);
   function lpTileHtml(x) {
     const q = S.ticket.filter((l) => l.tipo === "lp" && l.lp === x.id).reduce((a, l) => a + l.qty, 0);
-    return `<button class="tile lp${S.editCats ? " ed" : ""}" data-lp="${esc(x.id)}"><span class="tn">${esc(x.nombre)}</span><span class="tp num">${money(x.precio)}</span>${S.editCats ? `<span class="tq">✎</span>` : q ? `<span class="tq num">${q}</span>` : ""}</button>`;
+    return `<button class="tile lp${S.editCats ? " ed" : ""}" data-lp="${esc(x.id)}"><span class="tn">${esc(x.nombre)}</span><span class="tp num">${money(x.precio)}${S.editCats && !lpVinc(x) ? `<small class="tnv">No baja stock</small>` : ""}</span>${S.editCats ? `<span class="tq">✎</span>` : q ? `<span class="tq num">${q}</span>` : ""}</button>`;
   }
   /* "Ordenar": a qué categoría va un producto de la carta */
   function catChips(sel, attr) { return `<div class="chips">${catsCfg().cats.map((c) => `<button data-${attr}="${esc(c.id)}" aria-pressed="${c.id === sel}">${esc(c.nombre)}</button>`).join("")}</div>`; }
@@ -611,6 +612,7 @@
   function abrirLibre(idx, lp, nuevo) {
     const l = idx != null ? S.ticket[idx] : null, x = lp || (l && l.tipo === "lp" ? findLp(l.lp) : null);
     L = { idx, lp: x ? x.id : null, gestion: !!lp || !!nuevo, cat: lp ? catDe({ k: "lp:" + lp.id, x: lp }, catsCfg()) : S.cat, qty: l ? l.qty : 1, nombre: x ? x.nombre : l ? l.nombre : "", precio: x ? x.precio : l ? l.precio : "", nota: l ? l.nota || "" : "", guardar: !S.falta062 && !l };
+    if (vinOn()) abrirVin(x);
     drawLibre();
   }
   function drawLibre() {
@@ -622,10 +624,12 @@
         <label class="f">Precio<input id="lPre" class="num" inputmode="numeric" placeholder="$" value="${L.precio ? esc(String(L.precio)) : ""}" autocomplete="off" ${fijo ? "readonly" : ""}></label></div>
       ${L.gestion ? "" : `<div class="og"><input class="inp" id="lNota" placeholder="Nota (opcional)" maxlength="80" value="${esc(L.nota)}" autocomplete="off"></div>`}
       ${!L.gestion && !L.lp && !S.falta062 ? `<label class="tg"><input type="checkbox" id="lGuardar" ${L.guardar ? "checked" : ""}> Guardarlo para la próxima</label>` : ""}
+      ${V && conCat ? `<div class="vin" id="lVin" ${L.gestion || L.guardar ? "" : "hidden"}>${vinHtml()}</div>` : ""}
       ${conCat ? `<div class="og" id="lCatBox" ${L.gestion || L.guardar ? "" : "hidden"}><span class="eyebrow">Categoría</span>${catChips(L.cat, "lcat")}</div>` : ""}
       ${fijo ? `<p class="hintp">El precio de los productos guardados se cambia con “✎ Ordenar”.</p>` : ""}
       <div class="oadd"><button class="btn solid big" data-lok>${L.gestion ? "Guardar" : `${L.idx != null ? "Guardar" : "Agregar"} · <span class="num" id="lTot">${money((parseMoney(L.precio) || 0) * L.qty)}</span>`}</button></div>
-      ${L.gestion ? `<div class="lprec"><button class="btn" data-lreceta>${!L.lp ? "Guardar y cargar la receta" : (findLp(L.lp) || {}).receta_id ? "Ver o cambiar la receta" : "Cargar la receta"}</button>
+      ${L.gestion && V ? `<button class="linkbtn" data-lreceta>${V.lp && V.lp.receta_id ? "Ver la receta completa en la Caja" : "Armar una receta desde cero en la Caja"}</button>` : ""}
+      ${L.gestion && !V ? `<div class="lprec"><button class="btn" data-lreceta>${!L.lp ? "Guardar y cargar la receta" : (findLp(L.lp) || {}).receta_id ? "Ver o cambiar la receta" : "Cargar la receta"}</button>
         <p class="hintp">${L.lp && (findLp(L.lp) || {}).receta_id ? "Tiene receta: cada venta descuenta sus ingredientes del stock." : "Con receta, cada venta descuenta sus ingredientes del stock y se calcula cuánto te cuesta."}</p></div>` : ""}
       ${L.gestion && L.lp ? `<button class="linkbtn danger" data-lhide>Ocultar de la lista</button>` : L.idx != null ? `<button class="linkbtn danger" data-ldel>Sacar de la comanda</button>` : ""}`);
     if (!L.nombre && $("#lNom")) $("#lNom").focus();
@@ -637,6 +641,13 @@
     if (!(precio >= 1 && precio <= 10000000)) { toast("Poné el precio"); return $("#lPre").focus(); }
     const nota = $("#lNota") ? $("#lNota").value.trim().slice(0, 80) : "";
     const guardar = L.gestion || (!L.lp && $("#lGuardar") && $("#lGuardar").checked);
+    const conVin = guardar && V && V.ok && vinCambio(); let aviso = "";
+    if (conVin) {
+      const mal = V.L.find((l) => !(l.q > 0));
+      if (mal) { toast(`Poné cuánto lleva de ${mal.n}`); const i = $(`[data-vq="${V.L.indexOf(mal)}"]`); if (i) i.focus(); return; }
+      const med = V.L.find((l) => l.k[0] === "s" && (l.q % 1 || l.q > 50)); if (med) return toast("Los mochis van enteros: 1, 2, 3…");
+      if (!needMe()) return;
+    }
     let lp = L.lp && !L.gestion ? findLp(L.lp) : null;
     if (guardar) {
       const ok = $("[data-lok]"); if (ok) ok.disabled = true;
@@ -646,12 +657,115 @@
       } catch (e) { if (ok) ok.disabled = false; return toast(e.message); }
       const it = { k: "lp:" + lp.id, x: lp };
       if (L.cat && catDe(it, catsCfg()) !== L.cat) await moverA(it.k, L.cat);
+      if (conVin) {
+        // al crear con el nombre de uno que ya existe, la base actualiza ese: no se le pisa lo que ya descuenta
+        if (!L.lp && lpVinc(lp)) aviso = `${lp.nombre} ya existía: quedó con la receta que tenía`;
+        else try {
+          lp = fail(await sb.rpc("local_vinculo_guardar", { p_lp: lp.id, p_por: S.me, ...vinDatos() }));
+          S.lprods = S.lprods.map((x) => (x.id === lp.id ? lp : x)); G.at = 0;
+        } catch (e) { L.lp = lp.id; L.gestion = true; V.lp = lp; drawLibre(); return toast(`Se guardó el producto, pero no lo que descuenta: ${e.message}`, 5000); }
+      }
+      if (V && !aviso && !lpVinc(lp)) aviso = `${lp.nombre} guardado. No baja stock: no tiene nada vinculado`;
       if (receta) { location.href = "caja.html#costos/local/" + lp.id; return; }
-      if (L.gestion) { closeSheet(); toast(`${lp.nombre}: ${money(lp.precio)}`); return vTickear(); }
+      if (L.gestion) { closeSheet(); toast(aviso || `${lp.nombre}: ${money(lp.precio)}`, aviso ? 4000 : undefined); return vTickear(); }
     }
     const l = lp ? { id: "lp:" + lp.id, tipo: "lp", lp: lp.id, nombre: lp.nombre, precio: lp.precio, qty: L.qty, nota } : { id: "libre", tipo: "libre", nombre, precio, qty: L.qty, nota };
     if (L.idx != null) S.ticket.splice(L.idx, 1);
-    closeSheet(); sumar(l); if (guardar) vTickear();
+    closeSheet(); sumar(l); if (guardar) vTickear(); if (aviso) toast(aviso, 4000);
+  }
+
+  /* ---------- qué descuenta del stock un producto del local (migración 093) ----------
+     Cada línea es "r:<receta>" (otro producto del local, una bebida de la carta o una preparación), "i:<insumo>" o
+     "s:<ítem de stock>" (un mochi ya armado). Las dos primeras van a su receta en la Caja; los mochis, a local_productos.stock. */
+  let V = null;
+  const vinOn = () => !S.falta062 && (!S.lprods.length || "stock" in S.lprods[0]); // sin la 093 queda el botón a la Caja
+  const lpVinc = (x) => !!x.receta_id || (x.stock || []).length > 0;
+  const vNorm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const vNum = (s) => { let t = String(s || "").replace(/\s/g, ""); if (t.includes(",")) t = t.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ""); const v = parseFloat(t); return v > 0 ? v : 0; };
+  const vTxt = (n) => (n ? String(Math.round(n * 10000) / 10000).replace(".", ",") : "");
+  const vinClave = () => JSON.stringify(V.L.map((l) => [l.k, l.q]));
+  const vinCambio = () => vinClave() !== V.ini;
+  async function abrirVin(lp) {
+    const yo = (V = { lp: lp || null, L: [], q: "", ini: "[]", ok: false, err: "" });
+    try {
+      const T = (t, c) => sb.from(t).select(c);
+      const [ins, precios, rec, lin, prods, items, act] = (await Promise.all([
+        T("costo_insumos", "id, nombre, tipo, unidad, activo"), T("costo_precio_actual", "insumo_id, precio, paquete, fecha, created_at"),
+        T("costo_recetas", "*").eq("activo", true), T("costo_receta_lineas", "*").limit(5000),
+        T("products", "id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,oferta_de,activo"),
+        T("caja_stock_items", "id, nombre, product_id, legacy_id, activo"), T("caja_stock_actual", "id, cafe, produ, actualizado"),
+      ])).map(fail);
+      if (V !== yo) return; // cerró o abrió otra hoja mientras cargaba
+      const hay = (id) => { const a = act.find((x) => x.id === id); return a && a.actualizado ? Number(a.cafe) + Number(a.produ) : null; };
+      const deLp = new Map(S.lprods.filter((x) => x.receta_id).map((x) => [x.receta_id, x])), ops = [];
+      rec.forEach((r) => {
+        const x = deLp.get(r.id), p = r.tipo === "producto" && prods.find((y) => y.id === r.product_id);
+        if (lp && lp.receta_id === r.id) return;
+        if (x) ops.push({ k: "r:" + r.id, t: "Del local", n: x.nombre, u: "u", con: x.stock || [], o: 0 });
+        else if (p && r.tamano && p.activo) ops.push({ k: "r:" + r.id, t: "Bebida", n: `${p.nombre.trim()} ${r.tamano}`, u: "u", o: 1 });
+        else if (r.tipo === "base" && !/ \(Local\)/.test(r.nombre)) ops.push({ k: "r:" + r.id, t: "Preparación", n: r.nombre, u: r.rinde_unidad, o: 4 });
+      });
+      items.filter((i) => i.activo && !/^insumo:/.test(i.legacy_id || "")).forEach((i) => ops.push({ k: "s:" + i.id, t: "Mochi", n: /^mochi/i.test(i.nombre) ? i.nombre : "Mochi " + i.nombre, u: "u", q: hay(i.id), st: true, o: 2 }));
+      ins.filter((i) => i.activo).forEach((i) => { const it = items.find((y) => y.legacy_id === "insumo:" + i.id && y.activo); ops.push({ k: "i:" + i.id, t: i.tipo === "packaging" ? "Descartable" : "Insumo", n: i.nombre, u: i.unidad, q: it ? hay(it.id) : null, st: true, o: i.tipo === "packaging" ? 5 : 3 }); });
+      V.ops = ops; V.K = CostosCalc.crear({ ins, precios, rec, lin, prods, lprods: S.lprods, stock: items }).en(null);
+      V.rec = lp ? rec.find((r) => r.id === lp.receta_id) || null : null;
+      const linea = (k, q, parte) => { const o = ops.find((y) => y.k === k); return { k, q, parte, n: o ? o.n : ((k[0] === "r" ? rec : k[0] === "i" ? ins : items).find((y) => y.id === k.slice(2)) || {}).nombre || "(borrado)", u: o ? o.u : "u" }; };
+      V.L = [...(V.rec ? lin.filter((l) => l.receta_id === V.rec.id).sort((a, b) => a.orden - b.orden).map((l) => linea(l.sub_id ? "r:" + l.sub_id : "i:" + l.insumo_id, Number(l.cantidad), l.parte)) : []), ...((lp && lp.stock) || []).map((s) => linea("s:" + s.item, Number(s.qty)))];
+      V.ini = vinClave(); V.ok = true;
+    } catch (e) { if (V !== yo) return; V.err = e.message; }
+    vinRedraw();
+  }
+  const vinDatos = () => ({
+    p_lineas: V.L.filter((l) => l.k[0] !== "s").map((l) => ({ [l.k[0] === "r" ? "sub_id" : "insumo_id"]: l.k.slice(2), cantidad: l.q, parte: l.parte || ((V.ops.find((o) => o.k === l.k) || {}).t === "Descartable" ? "Packaging" : null) })),
+    p_stock: V.L.filter((l) => l.k[0] === "s").map((l) => ({ item: l.k.slice(2), qty: l.q })),
+  });
+  // costo de uno con lo elegido: null si a algo le falta el precio
+  function vinCosto() {
+    let c = 0; const falta = [], r = V.rec, ef = r ? Number(r.rinde) * (1 - (Number(r.merma) || 0) / 100) : 1;
+    V.L.forEach((l) => {
+      const id = l.k.slice(2);
+      if (l.k[0] === "s") { const m = V.K.mochis([{ item: id, qty: l.q }]); if (m.ok) c += m.cost; else falta.push(l.n); return; }
+      let u; if (l.k[0] === "i") u = V.K.precioU(id); else { const x = V.K.rec(id); u = x.faltan.size ? null : x.unit; }
+      if (u == null) falta.push(l.n); else c += (l.q * u) / ef;
+    });
+    return { c, falta };
+  }
+  function vinPie() {
+    if (!V.L.length) return `<p class="hintp">Sin nada vinculado, venderlo no baja el stock.</p>`;
+    const { c, falta } = vinCosto(), pr = parseMoney(L.precio), sin = V.L.filter((l) => { const o = V.ops.find((y) => y.k === l.k); return o && o.st && o.q == null; }).map((l) => l.n);
+    return `<p class="vinp">${falta.length ? `Falta la receta o el precio de ${esc(falta.join(", "))} para saber cuánto te cuesta.` : `Te cuesta <b class="num">${money(Math.round(c))}</b>${pr > 0 ? ` · ${pr >= c ? "te quedan" : "perdés"} <b class="num">${money(Math.abs(Math.round(pr - c)))}</b>` : ""}`}</p>
+      ${sin.length ? `<p class="hintp">Todavía sin contar en Stock: ${esc(sin.join(", "))}. Empieza a bajar cuando lo cuentes en la Caja.</p>` : ""}`;
+  }
+  function vinOps() {
+    const ya = new Set(V.L.map((l) => l.k)), q = vNorm(V.q), libres = V.ops.filter((o) => !ya.has(o.k));
+    let l, tit = "";
+    if (q) l = libres.filter((o) => q.split(/\s+/).every((w) => vNorm(o.n + " " + o.t).includes(w))).sort((a, b) => vNorm(b.n).startsWith(q) - vNorm(a.n).startsWith(q) || a.o - b.o || a.n.localeCompare(b.n, "es")).slice(0, 12);
+    else if (V.L.length) return ""; else { // todavía sin nada: lo que se parece al nombre del producto
+      const w = vNorm(L.nombre).split(/[^a-z0-9ñ]+/).filter((x) => x.length > 3), pts = (o) => w.filter((x) => vNorm(o.n).includes(x)).length;
+      l = w.length ? libres.map((o) => [pts(o), o]).filter(([n]) => n).sort((a, b) => b[0] - a[0] || a[1].o - b[1].o || a[1].n.length - b[1].n.length).slice(0, 5).map(([, o]) => o) : [];
+      if (l.length) tit = `<small class="vint">Por el nombre, puede ser</small>`;
+    }
+    if (!l.length) return q ? `<p class="hintp">No hay nada con ese nombre. Los insumos nuevos se crean en la Caja, en Stock.</p>` : "";
+    return `${tit}<div class="vino">${l.map((o) => `<button type="button" data-vadd="${esc(o.k)}"><span><b>${esc(o.n)}</b><small>${o.t}${o.st ? (o.q == null ? " · sin contar" : ` · hay ${o.q.toLocaleString("es-AR")}${o.u === "u" ? "" : " " + o.u}`) : ""}</small></span><i aria-hidden="true">＋</i></button>`).join("")}</div>`;
+  }
+  function vinHtml() {
+    const cab = `<span class="eyebrow">Qué descuenta del stock</span>`;
+    if (V.err) return `${cab}<p class="hintp">No se pudo cargar: ${esc(V.err)}</p>`;
+    if (!V.ok) return `${cab}<p class="hintp">Buscando recetas y stock…</p>`;
+    const r = V.rec, tanda = r && (Number(r.rinde) !== 1 || Number(r.merma)) ? `<p class="hintp">Cantidades para ${vTxt(Number(r.rinde))} unidades${Number(r.merma) ? `, con ${vTxt(Number(r.merma))}% de merma` : ""}.</p>` : "";
+    return `${cab}${tanda}${V.L.length ? `<div class="vinl">${V.L.map((l, i) => `<div><span>${esc(l.n)}</span><label><input class="inp num" data-vq="${i}" inputmode="decimal" autocomplete="off" value="${vTxt(l.q)}" placeholder="0" aria-label="Cantidad de ${esc(l.n)}"><small>${l.u}</small></label><button type="button" class="x" data-vdel="${i}" aria-label="Quitar ${esc(l.n)}">✕</button></div>`).join("")}</div>` : ""}
+      <div id="vPie">${vinPie()}</div>
+      <input class="inp" id="vBus" type="search" placeholder="Buscar receta, mochi o insumo" value="${esc(V.q)}" autocomplete="off" aria-label="Buscar receta, mochi o insumo">
+      <div id="vOps">${vinOps()}</div>`;
+  }
+  function vinRedraw() { const b = $("#lVin"); if (b && V) b.innerHTML = vinHtml(); }
+  function vinSumar(k) {
+    const o = V.ops.find((x) => x.k === k); if (!o) return;
+    V.L.push({ k, q: o.u === "u" ? 1 : 0, n: o.n, u: o.u });
+    // un producto del local que lleva mochis los trae con él
+    (o.con || []).forEach((s) => { const m = V.ops.find((x) => x.k === "s:" + s.item), l = V.L.find((x) => x.k === "s:" + s.item); if (l) l.q += s.qty; else if (m) V.L.push({ k: m.k, q: s.qty, n: m.n, u: "u" }); });
+    V.q = ""; vinRedraw();
+    if (o.u !== "u") { const i = $(`[data-vq="${V.L.findIndex((l) => l.k === k)}"]`); if (i) i.focus(); }
   }
 
   /* ---------- cobrar ---------- */
@@ -1420,7 +1534,7 @@
 
   /* ---------- hojas ---------- */
   function openSheet(html) { const sh = $("#sheet"); sh.innerHTML = `<div class="grab"></div>${html}`; sh.hidden = false; $("#sheetBg").hidden = false; document.body.classList.add("sheet-on"); }
-  function closeSheet() { N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; K = null; R = null; }
+  function closeSheet() { N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; V = null; K = null; R = null; }
   function whoSheet(first) {
     openSheet(`<div class="sh"><h3>¿Quién atiende?</h3>${first ? "" : '<button class="x" data-close aria-label="Cerrar">✕</button>'}</div>
       <p class="muted">Queda guardado en este dispositivo (es el mismo de la Caja). Las comandas y los cobros figuran a tu nombre.</p>
@@ -1450,7 +1564,10 @@
     else if (t.id === "maNom" && MA) MA.nombre = t.value;
     else if (t.id === "maDir" && MA) MA.dir = t.value;
     else if (t.id === "oNota" && O) O.nota = t.value;
-    else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); }
+    else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty);
+      if (V && V.ok) { const pie = $("#vPie"), op = $("#vOps"); if (pie && t.id === "lPre") pie.innerHTML = vinPie(); if (op && t.id === "lNom" && !V.q) op.innerHTML = vinOps(); } }
+    else if (V && V.ok && t.id === "vBus") { V.q = t.value; $("#vOps").innerHTML = vinOps(); }
+    else if (V && V.ok && t.dataset && t.dataset.vq != null) { const l = V.L[+t.dataset.vq]; if (l) { l.q = vNum(t.value); $("#vPie").innerHTML = vinPie(); } }
     else if (t.dataset && t.dataset.dv && C && C.div) { const v = parseMoney(t.value); C.div[t.dataset.dv] = isNaN(v) ? 0 : v; if (t.dataset.dv === "efectivo") C.con = null; divRefresh(); }
     else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; if (C.div) { divRefresh(); } else drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
@@ -1459,7 +1576,7 @@
     if (e.target.id === "tkWa") { S.wa = e.target.checked; return; }
     if (e.target.id === "maHor" && MA) { MA.hor = e.target.value; return; }
     if (e.target.id === "aActivo") { const v = e.target.checked; guardarArca({ activo: v }).then((ok) => { if (ok) toast(v ? "Facturación ARCA activada" : "Facturación ARCA apagada"); cfgSheet(); render(); }); return; }
-    if (e.target.id === "lGuardar" && L) { L.guardar = e.target.checked; const bx = $("#lCatBox"); if (bx) bx.hidden = !L.guardar; return; }
+    if (e.target.id === "lGuardar" && L) { L.guardar = e.target.checked; const bx = $("#lCatBox"); if (bx) bx.hidden = !L.guardar; const vb = $("#lVin"); if (vb) vb.hidden = !L.guardar; return; }
     const k = e.target.dataset && e.target.dataset.pcfg; if (!k) return;
     S.print[k] = e.target.checked; ls.set("setto-local-print", S.print);
   });
@@ -1611,6 +1728,8 @@
     if (L) {
       if (d.lq) { L.qty = Math.max(1, Math.min(50, L.qty + +d.lq)); const s = $("#sheet .stepper b"); if (s) s.textContent = L.qty; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); return; }
       if (d.lok !== undefined) return confirmarLibre();
+      if (V && V.ok && d.vadd) return vinSumar(d.vadd);
+      if (V && V.ok && d.vdel) { V.L.splice(+d.vdel, 1); return vinRedraw(); }
       if (d.lreceta !== undefined) return confirmarLibre(true);
       if (d.ldel !== undefined) { S.ticket.splice(L.idx, 1); guardarTicket(); closeSheet(); return redrawTicket(); }
       if (d.lhide !== undefined) {

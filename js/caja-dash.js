@@ -74,7 +74,7 @@ window.CajaDash = function (K) {
       sb.from("caja_movimientos").select("id, fecha, tipo, monto, categoria_id, registro, items, legacy_id, created_at, comision").in("tipo", ["entrada", "gasto"]).eq("estado", "activo").gte("fecha", desde).limit(10000),
       sb.from("caja_categorias").select("id, nombre"),
       sb.from("caja_stock_mov").select("item_id, delta, created_at").eq("motivo", "venta").eq("estado", "activo").gte("created_at", desdeIso).limit(10000),
-      sb.from("caja_stock_items").select("id, nombre"),
+      sb.from("caja_stock_items").select("id, nombre, product_id"),
       sb.from("costo_insumos").select("*").order("orden"),
       sb.from("costo_precios").select("id, insumo_id, precio, paquete, fecha, lugar, registro, created_at").order("fecha").limit(10000),
       sb.from("costo_recetas").select("*").eq("activo", true),
@@ -83,12 +83,12 @@ window.CajaDash = function (K) {
       sb.from("settings").select("value").eq("key", "costos_alertas").maybeSingle(),
       sb.from("costo_fijos").select("monto, activo").eq("activo", true),
       sb.from("local_costos").select("lp_id, costo, fecha, created_at").limit(10000),
-      sb.from("local_productos").select("id, nombre, receta_id"),
+      sb.from("local_productos").select("*"),
     ]);
     const [o, m, c, s, it, ins, pre, rec, lin, prods, cfg, fj, lco, lpr] = r;
     D.orders = fail(o); D.movs = juntarPartes(fail(m)).flatMap((x) => (Number(x.comision) ? [x, { id: "com:" + x.id, fecha: x.fecha, tipo: "gasto", monto: x.comision, categoria_id: "comisiones" }] : [x])); D.cats = {}; (c.data || []).forEach((x) => (D.cats[x.id] = x.nombre));
     D.stock = s.error ? null : { movs: s.data || [], items: {} }; if (D.stock) (it.data || []).forEach((x) => (D.stock.items[x.id] = x.nombre));
-    D.costos = ins.error || pre.error || rec.error || lin.error ? null : CC.crear({ ins: ins.data, precios: pre.data, rec: rec.data, lin: lin.data, prods: fail(prods), lcostos: lco.data || [], lprods: lpr.data || [] }); // sin la 087, lo del Local queda sin costo
+    D.costos = ins.error || pre.error || rec.error || lin.error ? null : CC.crear({ ins: ins.data, precios: pre.data, rec: rec.data, lin: lin.data, prods: fail(prods), lcostos: lco.data || [], lprods: lpr.data || [], stock: it.data || [] }); // sin la 087, lo del Local queda sin costo
     D.prods = prods.data || [];
     // costos fijos (migración 072): % de cada venta, con lo facturado en los últimos 28 días
     D.fijos = fj.error ? null : CC.tasaFijos(fj.data || [], D.movs.filter((x) => x.tipo === "entrada"), hoyK());

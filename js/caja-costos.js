@@ -72,10 +72,12 @@ window.CajaCostos = function (K) {
     ]);
     C.fijos = fj.error ? null : fj.data || []; C.ventas = vt.error ? [] : vt.data || [];
     C.movs = mv.error ? null : (mv.data || []).flatMap((x) => (Number(x.comision) ? [x, { fecha: x.fecha, tipo: "gasto", monto: x.comision }] : [x])); // las comisiones de cobro son gasto
-    const [lp, lc] = await Promise.all([
-      sb.from("local_productos").select("id, nombre, precio, orden, activo, receta_id").order("orden"),
+    const [lp, lc, sk] = await Promise.all([
+      sb.from("local_productos").select("*").order("orden"),
       sb.from("local_costos").select("lp_id, costo, fecha, registro, created_at").order("fecha", { ascending: false }).order("created_at", { ascending: false }).limit(10000),
+      sb.from("caja_stock_items").select("id, nombre, product_id").or("legacy_id.is.null,legacy_id.not.like.insumo:*"),
     ]);
+    C.stk = sk.data || [];
     C.lpRec = {}; (lp.data || []).forEach((x) => { if (x.receta_id) C.lpRec[x.receta_id] = x; });
     C.lp = (lp.data || []).filter((x) => x.activo); C.falta087 = !!lc.error; C.lc = {};
     (lc.data || []).forEach((c) => (C.lc[c.lp_id] = C.lc[c.lp_id] || []).push(c)); // el primero es el último cargado
@@ -93,7 +95,8 @@ window.CajaCostos = function (K) {
   let SIM = { id: null, f: 0 }; // simulación "¿y si sube?": multiplica el precio de un insumo
   const precioU = (iid) => { const p = C.pre[iid]; if (!p) return null; const v = Number(p.precio) / Number(p.paquete); return SIM.id === iid ? v * (1 + SIM.f) : v; };
   const unidadL = (l) => (l.insumo_id ? (insPor(l.insumo_id) || {}).unidad : (recPor(l.sub_id) || {}).rinde_unidad) || "u";
-  const nombreL = (l) => (l.insumo_id ? (insPor(l.insumo_id) || {}).nombre : (recPor(l.sub_id) || {}).nombre) || "(borrado)";
+  const nomSub = (r) => r && r.nombre + (r.tamano ? " " + r.tamano : "");
+  const nombreL = (l) => (l.insumo_id ? (insPor(l.insumo_id) || {}).nombre : nomSub(recPor(l.sub_id))) || "(borrado)";
 
   /* ---------- cálculo ---------- */
   let memo = {};
@@ -189,7 +192,7 @@ window.CajaCostos = function (K) {
     const tods = filas.flatMap((f) => f.sizes), ok = tods.filter((s) => s.ok && s.m != null);
     const prom = ok.length ? ok.reduce((a, s) => a + s.m, 0) / ok.length : null;
     const sinPrecio = C.ins.filter((i) => i.activo && !C.pre[i.id] && usado(i.id)).length;
-    const lpSin = C.falta087 ? 0 : C.lp.filter((x) => !lpReceta(x)).length;
+    const lpSin = C.falta087 ? 0 : C.lp.filter((x) => !lpVinc(x)).length;
     const conRec = filas.filter((f) => f.sizes.every((s) => !s.c.sinReceta.length)).length;
     const chip = (k, l) => `<button class="chip" data-kf="${k}" aria-pressed="${C.filtro === k}">${l}</button>`;
     $("#kbody").innerHTML = `
@@ -208,19 +211,25 @@ window.CajaCostos = function (K) {
   /* ---------- productos propios del local: su receta o, si no, un costo puesto a mano ---------- */
   const lpUlt = (id) => (C.lc[id] || [])[0] || null;
   const lpReceta = (x) => (x.receta_id && recPor(x.receta_id)) || null;
-  // cuánto cuesta uno: el de la receta si está completa; si no, el cargado a mano
+  // mochis ya armados que lleva (se vinculan desde el Local, migración 093)
+  const lpMochis = (x) => (x.stock || []).map((s) => {
+    const i = (C.stk || []).find((y) => y.id === s.item) || { nombre: "(borrado)" }, p = i.product_id && prodPor(i.product_id), c = p ? costoProd(p, null) : null;
+    return { n: i.nombre, qty: s.qty, c: c && c.cost != null && !c.faltan.size ? c.cost * s.qty : null };
+  });
+  const lpVinc = (x) => !!lpReceta(x) || (x.stock || []).length > 0;
+  // cuánto cuesta uno: el de la receta y los mochis si está todo; si no, el cargado a mano
   function lpCosto(x) {
-    const r = lpReceta(x), s = r && recUnit(r.id, []), u = lpUlt(x.id);
-    if (s && s.unit > 0 && !s.faltan.size) return { c: s.unit, faltan: 0 };
+    const r = lpReceta(x), s = r && recUnit(r.id, []), u = lpUlt(x.id), ms = lpMochis(x), mc = ms.reduce((a, m) => a + (m.c || 0), 0);
+    if ((r || ms.length) && ms.every((m) => m.c != null) && (!s || !s.faltan.size) && (s ? s.unit : 0) + mc > 0) return { c: (s ? s.unit : 0) + mc, faltan: 0 };
     return { c: u ? Number(u.costo) : null, faltan: s ? s.faltan.size : 0 };
   }
   const lpMargen = (x, c) => (c != null && Number(x.precio) > 0 ? (Number(x.precio) - c) / Number(x.precio) : null);
   function localHTML() {
     if (C.falta087) return `<p class="note">Falta activar los costos del local en la base: supabase/migrations/087_local_costos.sql.</p>`;
     const fila = (x) => { const { c, faltan } = lpCosto(x), m = lpMargen(x, c);
-      return `<button class="it kins" data-klp="${esc(x.id)}"><span class="t"><b>${esc(x.nombre)}</b><span>Precio ${fmtC(Number(x.precio))}${c != null ? ` · costo ${fmtC(c)} · te quedan ${c > x.precio ? "−" : ""}${fmtC(Math.abs(x.precio - c))}` : ""}${!lpReceta(x) ? " · sin receta, no baja stock" : faltan ? ` · falta${faltan > 1 ? "n" : ""} ${faltan} precio${faltan > 1 ? "s" : ""}` : ""}</span></span>
-        <span class="side kside">${!lpReceta(x) ? `<span class="kcargar">Cargar receta</span>` : c != null ? `<span class="kpill kt-${tono(m)}">${pct(m)}</span>` : `<span class="kpill kt-na">Sin precios</span>`}</span></button>`; };
-    const ls = C.lp.slice().sort((a, b) => (!!lpReceta(a) - !!lpReceta(b)) || a.orden - b.orden);
+      return `<button class="it kins" data-klp="${esc(x.id)}"><span class="t"><b>${esc(x.nombre)}</b><span>Precio ${fmtC(Number(x.precio))}${c != null ? ` · costo ${fmtC(c)} · te quedan ${c > x.precio ? "−" : ""}${fmtC(Math.abs(x.precio - c))}` : ""}${!lpVinc(x) ? " · sin receta, no baja stock" : faltan ? ` · falta${faltan > 1 ? "n" : ""} ${faltan} precio${faltan > 1 ? "s" : ""}` : ""}</span></span>
+        <span class="side kside">${!lpVinc(x) ? `<span class="kcargar">Cargar receta</span>` : c != null ? `<span class="kpill kt-${tono(m)}">${pct(m)}</span>` : `<span class="kpill kt-na">Sin precios</span>`}</span></button>`; };
+    const ls = C.lp.slice().sort((a, b) => (lpVinc(a) - lpVinc(b)) || a.orden - b.orden);
     return `<p class="kpinote" style="margin:12px 0">Lo que vendés solo en el mostrador. Con la receta cargada, cada venta descuenta sus ingredientes del stock y el costo se actualiza solo cuando cambia un precio.</p>
       <div class="items">${ls.map(fila).join("")}</div>`;
   }
@@ -612,7 +621,7 @@ window.CajaCostos = function (K) {
     function lineaHTML(l, i, c) {
       const u = unidadL(l), sub = l.sub_id && recPor(l.sub_id), mov = ESP;
       return `<div class="kln${mov ? " kln-d" : ""}" data-i="${i}">${mov ? `<span class="kln-h" data-kdrag="${i}" title="Arrastrá para moverlo" aria-hidden="true">⠿</span>` : ""}
-        <span class="kln-n">${sub ? `<button type="button" class="kln-sub" data-kr="${sub.id}">${esc(sub.nombre)} <span>›</span></button>` : `<button type="button" class="kln-ins" data-ki="${esc(l.insumo_id)}">${esc(nombreL(l))}</button>`}
+        <span class="kln-n">${sub ? `<button type="button" class="kln-sub" data-kr="${sub.id}">${esc(nombreL(l))} <span>›</span></button>` : `<button type="button" class="kln-ins" data-ki="${esc(l.insumo_id)}">${esc(nombreL(l))}</button>`}
           ${c.costs[i] == null ? `<small class="kwarn">${sub ? "faltan precios" : "sin precio"}</small>` : ""}</span>
         <label class="kq"><input data-kq="${i}" value="${l.cantidad ? fmtIn(l.cantidad) : ""}" inputmode="decimal" autocomplete="off" aria-label="Cantidad de ${esc(nombreL(l))}"><span>${UN[u]}</span></label>
         <span class="kln-c num" data-kc="${i}">${c.costs[i] == null ? "—" : fmtC(c.costs[i])}</span>
@@ -649,6 +658,7 @@ window.CajaCostos = function (K) {
         ${!D.id && esProd ? `<p class="note ok">Este producto todavía no tiene receta${D.d.tamano ? " en " + D.d.tamano : ""}. Agregale los ingredientes y guardala: desde ahí cada venta los descuenta del stock.</p>` : ""}
         ${!esProd ? `<label class="fl"><span>Nombre</span><input id="kN" value="${esc(D.d.nombre)}" maxlength="60" placeholder="Ej: Sirope de mango"></label>` : ""}
         <div id="ksum">${sumHTML()}</div>
+        ${ctx.lp && (ctx.lp.stock || []).length ? `<p class="hintp">Además baja del stock: ${lpMochis(ctx.lp).map((m) => `${m.qty} × ${esc(m.n)}${m.c != null ? ` (${fmtC(m.c)}, aparte del costo de arriba)` : ""}`).join(", ")}. Se cambia en Local → ✎ Ordenar.</p>` : ""}
         <h4 class="kh4">Ingredientes${esProd && Number(D.d.rinde) !== 1 ? ` <small>para ${fmtQ(D.d.rinde)} unidades</small>` : ""}</h4>
         <div id="klist">${lineasHTML()}</div>
         ${E.pick ? `<div class="kpick"><input class="search" id="kpq" placeholder="Buscar insumo o preparación" value="${esc(E.q)}" autocomplete="off">
