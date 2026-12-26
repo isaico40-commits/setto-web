@@ -7,7 +7,7 @@
   - Sets: bebida + mochi de la carta. Box de mochis: la suma de los mochis elegidos.
   - Un especial que es oferta de un producto de la carta (oferta_de) usa la receta de ese producto.
   - Productos propios del Local (ids "lp:<uuid>"): el costo de su receta (migración 091) o, si no tiene o le faltan precios,
-    el cargado a mano (migración 087), también por fecha.
+    el cargado a mano (migración 087), también por fecha. Los mochis vinculados (stock, migración 093) suman la receta del mochi.
   - Membresía vendida en el Local: los combos que incluye × el costo de "Cafe + Medialuna".
   Uso: const K = CostosCalc.crear(datos); K.en("2026-11-20").item(item) · K.en(null, { [insumo]: precioPorUnidad }).prod(p, "12 oz")
 */
@@ -25,7 +25,7 @@
     return !!o && enCarta(o) && tamanos(p).every((t) => precioDe(p, t) === precioDe(o, t));
   };
 
-  // datos = { ins, precios (historial completo de costo_precios), rec (activas), lin, prods, lcostos (local_costos), lprods (local_productos) }
+  // datos = { ins, precios (historial completo de costo_precios), rec (activas), lin, prods, lcostos (local_costos), lprods (local_productos), stock (caja_stock_items) }
   function crear(datos) {
     const ins = datos.ins || [], rec = datos.rec || [], lin = datos.lin || [], prods = datos.prods || [];
     const hist = {}; // insumo → precios ordenados de viejo a nuevo
@@ -93,9 +93,18 @@
       }
       // un producto propio del local: receta completa o, si no, el costo a mano
       function lp(id) {
-        const x = (datos.lprods || []).find((y) => y.id === id), r = x && x.receta_id && recPor(x.receta_id);
-        if (r) { const c = recUnit(r.id, []); if (c.unit > 0 && !c.faltan.size) return c.unit; }
+        const x = (datos.lprods || []).find((y) => y.id === id), r = x && x.receta_id && recPor(x.receta_id), ms = (x && x.stock) || [];
+        if (r || ms.length) {
+          const c = r ? recUnit(r.id, []) : { unit: 0, faltan: new Set() }, m = mochis(ms);
+          if (c.unit + m.cost > 0 && !c.faltan.size && m.ok) return c.unit + m.cost;
+        }
         return lpCosto(id, fecha);
+      }
+      // mochis vinculados a un producto del local: [{ item (caja_stock_items), qty }]
+      function mochis(ms) {
+        let cost = 0, ok = true;
+        ms.forEach((s) => { const i = (datos.stock || []).find((y) => y.id === s.item), c = i && i.product_id ? prod(i.product_id, null) : { ok: false }; if (c.ok) cost += c.cost * s.qty; else ok = false; });
+        return { cost, ok };
       }
       // un ítem vendido (pedido web, comanda del local o entrada de la Caja con productos)
       function item(i) {
@@ -115,7 +124,7 @@
         } else c = prod(p, i.size || null, i.bebida || null, esSet(p) && Array.isArray(i.mochis) ? i.mochis[0] : null);
         return { cost: c.cost == null ? null : c.cost * q, ok: c.ok && c.cost != null };
       }
-      return (cache[key] = { precioU, prod, item, lp });
+      return (cache[key] = { precioU, prod, item, lp, mochis, rec: (id) => recUnit(id, []) });
     }
     // filas de la carta: cada producto en cada tamaño con su costo, precio y margen
     function carta(calc) {
