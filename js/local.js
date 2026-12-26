@@ -15,6 +15,8 @@
   - Ganancia del día (en Hoy): bruto cobrado − mercadería y packaging (recetas y costos del local, js/costos-calc.js, con los
     precios de ese día) − comisiones de cobro = neta; menos los fijos del día (mes ÷ 30) = lo que queda. Lo que no tiene costo
     cargado se estima con el % de costo del resto y se avisa. Solo cuenta comandas cobradas del Local.
+  - "Reponer": lo que trae cada día el proveedor de facturas (medialunas, rolls, monoporciones). Usa las mismas funciones que
+    Caja → Cargar compra (caja_compra_cargar, migración 091): stock, gasto y precio en un solo paso. Lista en REPO_ITEMS.
 */
 (function () {
   const cfg = window.SETTO_CONFIG || {};
@@ -150,7 +152,7 @@
     const [prods, pers, socios, lprods, finde, club, lcats, arcaCfg] = await Promise.all([
       sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img,oferta_de").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "personalizacion").maybeSingle(),
-      sb.from("caja_socios").select("nombre,activo").order("orden"),
+      sb.from("caja_socios").select("id,nombre,activo").order("orden"),
       sb.from("local_productos").select("id,nombre,precio,orden,receta_id").eq("activo", true).order("orden"),
       sb.from("settings").select("value").eq("key", "finde").maybeSingle(),
       sb.from("settings").select("value").eq("key", "club").maybeSingle(),
@@ -330,7 +332,8 @@
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
         <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span>${k === "membresias" ? `<span class="n ren" data-n="mren" hidden></span>` : ""}</button>`).join("")}</nav>
         <span class="sp"></span>
-        <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club">＋ Club</button>
+        <button class="btn sm repobtn" data-repo title="Cargar lo que trajo el proveedor de facturas"><i class="masic">＋ </i>Reponer</button>
+        <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club"><i class="masic">＋ </i>Club</button>
         <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
         <button class="mebtn" data-who><i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span></button>
       </div></header>
@@ -1066,6 +1069,94 @@
     } catch (e) { b.disabled = false; b.textContent = "Sumar al Club"; toast(e.message); }
   }
 
+  /* ---------- reponer: lo que trae el proveedor de facturas ---------- */
+  const REPO_LUGAR = "Pelado SAO"; // solo si todavía no hay ningún precio cargado con su lugar
+  const REPO_ITEMS = [
+    { re: /medialuna/, nombre: "Medialunas", uno: "docena", varios: "docenas" },
+    { re: /roll.*canela/, nombre: "Rolls de canela" },
+    { re: /monoporcion/, nombre: "Monoporciones" },
+  ];
+  const sinTilde = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  let R = null; // hoja abierta: { key, items, cuentas, pago, lugar, ult, sending }
+  const repoMonto = (x) => Math.round((x.trajo * x.precio) / x.paquete);
+  const repoTotal = () => R.items.reduce((a, x) => a + repoMonto(x), 0);
+  const repoCambios = () => R.items.some((x) => x.trajo > 0 || x.quedan !== x.hay);
+  async function repoSheet() {
+    if (!needMe()) return;
+    const yo = (R = { key: crypto.randomUUID(), items: [], cargando: true });
+    openSheet(`<div class="sh"><h3>Reponer stock</h3><button class="x" data-close aria-label="Cerrar">✕</button></div><p class="muted">Buscando el stock…</p>`);
+    try {
+      const [ins, precios, stock, cuentas] = (await Promise.all([
+        sb.from("costo_insumos").select("id, nombre, paquete").eq("activo", true).eq("unidad", "u").order("created_at"),
+        sb.from("costo_precio_actual").select("insumo_id, precio, paquete, lugar"),
+        sb.from("caja_stock_items").select("id, legacy_id").like("legacy_id", "insumo:%"),
+        sb.from("caja_cuentas").select("id, nombre, activa, por_cobrar, orden").order("orden"),
+      ])).map(fail);
+      const items = REPO_ITEMS.map((d) => {
+        const i = ins.find((x) => d.re.test(sinTilde(x.nombre))); if (!i) return null;
+        const p = precios.find((x) => x.insumo_id === i.id) || {}, st = stock.find((x) => x.legacy_id === "insumo:" + i.id);
+        return { ...d, insumo: i.id, item: st ? st.id : null, paquete: Number(p.paquete || i.paquete) || 1, precio: Math.round(Number(p.precio) || 0), lugar: p.lugar || "", hay: 0, trajo: 0 };
+      }).filter(Boolean);
+      const ids = items.map((x) => x.item).filter(Boolean);
+      const [act, ult] = ids.length ? (await Promise.all([
+        sb.from("caja_stock_actual").select("id, cafe, produ, actualizado").in("id", ids),
+        sb.from("caja_stock_mov").select("item_id, delta, registro, created_at").in("item_id", ids).eq("estado", "activo").eq("motivo", "produccion").gt("delta", 0).gte("created_at", hoy() + "T00:00:00-03:00").order("created_at"),
+      ])).map(fail) : [[], []];
+      if (R !== yo) return; // cerró o abrió otra hoja mientras cargaba
+      items.forEach((x) => { const a = act.find((y) => y.id === x.item); x.hay = a ? Number(a.cafe) + Number(a.produ) : 0; x.contado = !!(a && a.actualizado); x.quedan = x.hay; });
+      const lugs = items.map((x) => x.lugar).filter(Boolean), veces = (l) => lugs.filter((y) => y === l).length;
+      const cts = cuentas.filter((c) => c.activa && !c.por_cobrar), pagos = [...cts.map((c) => ["caja:" + c.id, "Caja · " + c.nombre]), ...S.socios.map((s) => ["socio:" + s.id, s.nombre + " (de su bolsillo)"]), ["sin", "Ya cargué el gasto"]];
+      const guardado = ls.get("setto-local-repo-pago", "caja:efectivo");
+      Object.assign(R, { cargando: false, items, pagos, pago: pagos.some(([k]) => k === guardado && k !== "sin") ? guardado : pagos[0][0], lugar: lugs.sort((a, b) => veces(b) - veces(a))[0] || REPO_LUGAR,
+        ult: ult.map((m) => ({ ...m, nombre: (items.find((x) => x.item === m.item_id) || {}).nombre })) });
+      drawRepo();
+    } catch (e) { if (R === yo) { closeSheet(); toast(e.message); } }
+  }
+  function repoPie(x) {
+    if (x.quedan < 0) return `<b class="sc">Figura en ${x.quedan}: poné cuántas hay de verdad</b>`;
+    const doc = x.uno && x.trajo && (x.trajo * 2) % x.paquete === 0 ? `${String(Math.round((x.trajo / x.paquete) * 100) / 100).replace(".", ",")} ${x.trajo === x.paquete ? x.uno : x.varios} · ` : "";
+    return x.trajo ? `${doc}<b>${money(repoMonto(x))}</b> · ahora hay <b class="num">${x.quedan + x.trajo}</b>` : x.quedan !== x.hay ? `Se corrige el stock: había ${x.hay}, quedan <b class="num">${x.quedan}</b>` : x.contado ? "" : "Todavía sin contar en el stock";
+  }
+  const repoMal = () => R.sending || !repoCambios() || R.items.some((x) => x.quedan < 0) || (R.pago !== "sin" && R.items.some((x) => x.trajo > 0 && !(x.precio > 0)));
+  function repoBoton() { const t = repoTotal(), hay = R.items.some((x) => x.trajo > 0); return R.sending ? "Guardando…" : !hay ? (repoCambios() ? "Guardar conteo" : "Anotá lo que trajo") : R.pago === "sin" ? "Guardar en el stock" : `Guardar · <span class="num">${money(t)}</span>`; }
+  function repoRefresh() {
+    R.items.forEach((x, i) => { const p = $(`#sheet [data-rpie="${i}"]`); if (p) p.innerHTML = repoPie(x); });
+    const b = $("#sheet [data-repook]"); if (b) { b.innerHTML = repoBoton(); b.disabled = repoMal(); }
+  }
+  function drawRepo() {
+    openSheet(`<div class="sh"><h3>Reponer stock</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <p class="muted">Lo que trajo ${esc(R.lugar)}. Si tiraste o faltan, corregí “Quedaban”.</p>
+      ${R.ult.length ? `<p class="rpya">Hoy ya se cargó: ${R.ult.map((m) => `${m.delta} ${esc(m.nombre.toLowerCase())} (${esc(m.registro)}, ${hora(m.created_at)})`).join(" · ")}</p>` : ""}
+      ${R.items.length ? R.items.map((x, i) => `<div class="rp"><b class="rpn">${x.nombre}</b><div class="rpf">
+        <label class="f">Quedaban<input class="inp num" data-rq="${i}" inputmode="numeric" value="${x.quedan}" autocomplete="off"></label>
+        <div class="f"><span>Trajo</span><span class="stepper big"><button data-rn="${i}:-1" aria-label="${x.nombre}: sacar ${x.paquete}">−</button><input class="num" data-rt="${i}" inputmode="numeric" value="${x.trajo}" aria-label="Cuántas ${x.nombre.toLowerCase()} trajo" autocomplete="off"><button data-rn="${i}:1" aria-label="${x.nombre}: sumar ${x.paquete}">+</button></span></div>
+        <label class="f">$ por ${x.uno || "unidad"}<input class="inp num" data-rp="${i}" inputmode="numeric" value="${x.precio || ""}" placeholder="$" autocomplete="off"></label></div>
+        <p class="rpp" data-rpie="${i}">${repoPie(x)}</p></div>`).join("") : `<p class="muted">No encontré medialunas, rolls ni monoporciones entre los insumos de la Caja.</p>`}
+      <div class="og"><span class="eyebrow">¿Con qué se pagó?</span><div class="chips">${R.pagos.map(([k, l]) => `<button data-rpago="${esc(k)}" aria-pressed="${k === R.pago}">${esc(l)}</button>`).join("")}</div></div>
+      <button class="btn solid big wide" data-repook ${repoMal() ? "disabled" : ""}>${repoBoton()}</button>
+      <p class="hintp" id="rpHint">${repoHint()}</p>`);
+  }
+  const repoHint = () => (R.pago === "sin" ? "Suma al stock sin crear otro gasto en la Caja." : "Suma al stock y carga el gasto en la Caja. No lo cargues de nuevo allá.");
+  async function repoGuardar() {
+    if (!R || R.cargando || repoMal() || !needMe()) return;
+    const yo = R; R.sending = true; repoRefresh();
+    try {
+      // primero lo que quedaba (conteo) y después lo que entró; si algo falla y se reintenta, el conteo no se repite y la compra tampoco (key)
+      for (const x of R.items) if (x.item && x.quedan !== x.hay) { fail(await sb.rpc("caja_stock_contar", { p_item: x.item, p_lugar: "cafe", p_cant: x.quedan, p_registro: S.me })); x.hay = x.quedan; }
+      const l = R.items.filter((x) => x.trajo > 0);
+      if (l.length) {
+        const datos = { key: R.key, fecha: hoy(), lugar: R.lugar, lineas: l.map((x) => ({ insumo: x.insumo, nombre: x.nombre, paquetes: Math.round((x.trajo / x.paquete) * 100) / 100, paquete: x.paquete, precio: x.precio || null })) };
+        if (R.pago === "sin") datos.sin_gasto = true;
+        else { const [t, id] = [R.pago.slice(0, R.pago.indexOf(":")), R.pago.slice(R.pago.indexOf(":") + 1)]; datos.total = repoTotal(); datos[t === "caja" ? "cuenta_id" : "socio_id"] = id; }
+        fail(await sb.rpc("caja_compra_cargar", { p_datos: datos, p_por: S.me }));
+        if (R === yo && R.pago !== "sin") ls.set("setto-local-repo-pago", R.pago);
+        G.at = 0; // el costo de hoy puede haber cambiado
+      }
+      if (R === yo) closeSheet();
+      toast(l.length ? `Stock: ${l.map((x) => `${x.nombre.toLowerCase()} ${x.quedan + x.trajo}`).join(" · ")}` : "Conteo guardado", 4000);
+    } catch (e) { yo.sending = false; if (R === yo) repoRefresh(); toast(e.message, 4000); }
+  }
+
   /* ---------- MEMBRESÍAS (migración 080): alta cobrada, saldo y uso en el mostrador ----------
      Sin QR ni tarjeta: se busca al miembro por nombre o celular y se toca "Usar 1". La base valida saldo, fechas y cupo. */
   const M = { cfg: null, miembros: [], ocupados: 0, q: "", cargado: false, falta080: false, error: "", env: null, envDia: 0, falta081: false, cancelYo: new Set() };
@@ -1329,7 +1420,7 @@
 
   /* ---------- hojas ---------- */
   function openSheet(html) { const sh = $("#sheet"); sh.innerHTML = `<div class="grab"></div>${html}`; sh.hidden = false; $("#sheetBg").hidden = false; document.body.classList.add("sheet-on"); }
-  function closeSheet() { N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; K = null; }
+  function closeSheet() { N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; K = null; R = null; }
   function whoSheet(first) {
     openSheet(`<div class="sh"><h3>¿Quién atiende?</h3>${first ? "" : '<button class="x" data-close aria-label="Cerrar">✕</button>'}</div>
       <p class="muted">Queda guardado en este dispositivo (es el mismo de la Caja). Las comandas y los cobros figuran a tu nombre.</p>
@@ -1352,6 +1443,7 @@
     else if (t.id === "tkTel") { const antes = telDig(S.tel); S.tel = t.value; if (telDig(S.tel) !== antes) { S.wa = false; buscarTarjeta(); } }
     else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, Math.max(0, subtotal() - codMonto())); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml(); }
     else if (t.dataset && t.dataset.kname != null && K) { const c = K.cats[+t.dataset.kname]; if (c) c.nombre = t.value; }
+    else if (R && R.items.length && ["rq", "rt", "rp"].some((k) => t.dataset[k] != null)) { const k = ["rq", "rt", "rp"].find((y) => t.dataset[y] != null), x = R.items[+t.dataset[k]], v = parseMoney(t.value) || 0; x[{ rq: "quedan", rt: "trajo", rp: "precio" }[k]] = k === "rp" ? v : Math.min(v, 999); repoRefresh(); }
     else if (t.id === "nTel") clubNuevoBuscar();
     else if (t.id === "mQ") { M.q = t.value; mRedrawGrid(); }
     else if (t.id === "maTel" && MA) { const antes = telDig(MA.tel); MA.tel = t.value; if (telDig(MA.tel) !== antes) mAltaBuscar(); }
@@ -1362,6 +1454,7 @@
     else if (t.dataset && t.dataset.dv && C && C.div) { const v = parseMoney(t.value); C.div[t.dataset.dv] = isNaN(v) ? 0 : v; if (t.dataset.dv === "efectivo") C.con = null; divRefresh(); }
     else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; if (C.div) { divRefresh(); } else drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
+  document.addEventListener("focusin", (e) => { if (R && e.target.matches("#sheet .rp input")) e.target.select(); });
   document.addEventListener("change", (e) => {
     if (e.target.id === "tkWa") { S.wa = e.target.checked; return; }
     if (e.target.id === "maHor" && MA) { MA.hor = e.target.value; return; }
@@ -1483,6 +1576,13 @@
     if (d.media) { b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); return; }
     /* sumar a alguien al Club a mano */
     if (d.clubnew !== undefined) return clubNuevoSheet();
+    /* reponer */
+    if (d.repo !== undefined) return repoSheet();
+    if (R && !R.cargando) {
+      if (d.rn) { const [i, n] = d.rn.split(":").map(Number), x = R.items[i]; x.trajo = Math.max(0, Math.min(999, x.trajo + n * x.paquete)); $(`#sheet [data-rt="${i}"]`).value = x.trajo; return repoRefresh(); }
+      if (d.rpago) { R.pago = d.rpago; document.querySelectorAll("#sheet [data-rpago]").forEach((y) => y.setAttribute("aria-pressed", String(y.dataset.rpago === R.pago))); $("#rpHint").textContent = repoHint(); return repoRefresh(); }
+      if (d.repook !== undefined) return repoGuardar();
+    }
     if (d.clubok !== undefined) return clubNuevoGuardar(b);
     if (d.edit) { const l = S.ticket[+d.edit]; if (l && l.tipo) return abrirLibre(+d.edit, null); const p = l && find(l.id); if (p) abrirOpciones(p, +d.edit); return; }
     if (d.q) { const [i, n] = d.q.split(":").map(Number); const l = S.ticket[i]; if (!l) return; l.qty += n; if (l.qty <= 0) S.ticket.splice(i, 1); else l.qty = Math.min(50, l.qty); guardarTicket(); return redrawTicket(); }
