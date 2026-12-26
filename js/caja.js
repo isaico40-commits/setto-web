@@ -817,6 +817,9 @@
     };
   }
 
+  // comanda del Local cobrada con varios métodos (migración 092): todas las entradas que la forman
+  const partesMov = (m) => { const l = m.legacy_id || "", k = /^comanda-parte:/.test(l) ? l.split(":")[1] : /^comanda:/.test(l) ? m.id : null; if (!k) return []; const p = S.movs.filter((x) => x.estado === m.estado && (x.id === k || (x.legacy_id || "").startsWith("comanda-parte:" + k + ":"))); return p.length > 1 ? p : []; };
+  const partesTxt = (ps) => ps.map((x) => `${medioCorto(x)} ${fmt(x.monto)}`).join(" + ");
   /* --- detalle de un movimiento --- */
   async function movDetail(id) {
     const m = movPorId(id); if (!m) return;
@@ -833,6 +836,7 @@
         ${(() => { const nm = Object.values(mochisDe(m.items)).reduce((a, b) => a + b, 0); return nm ? `<p class="hintp">${an ? "Los mochis volvieron al stock al anularla." : `Descontó ${nm} mochi${nm > 1 ? "s" : ""} del stock.`}</p>` : ""; })()}</div>` : ""}
       ${/^pedido:/.test(m.legacy_id || "") && /STT-\w+/.test(m.detalle || "") ? `<a class="btn" style="margin-top:12px" href="panel.html#pedidos/${an ? "cancelado" : "entregado"}/${encodeURIComponent((m.detalle.match(/STT-\w+/) || [""])[0])}">Ver el pedido en el panel →</a>` : ""}
       <div id="mlog" style="margin-top:14px"></div>
+      ${partesMov(m).length ? `<p class="hintp" style="margin-top:12px">Pago dividido: ${esc(partesTxt(partesMov(m)))}. ${an ? "" : "Para cambiarlo, andá al Local. Si anulás esta parte, se anula toda la venta."}</p>` : ""}
       ${acr && !an ? `<p class="hintp" style="margin-top:12px">Si está mal, anulala: sus ventas vuelven a quedar pendientes en Getnet.</p>` : ""}
       ${esCompra ? `<p class="hintp" style="margin-top:12px">${an ? "Al anularla se sacó del stock lo comprado y volvieron los precios anteriores." : "Es una compra: sumó al stock y guardó los precios. Si la anulás, vuelve todo atrás."}</p>` : ""}
       ${an ? "" : `<div class="btnrow" style="margin-top:16px">${acr ? "" : `<button class="btn" data-edit="${m.id}">Editar</button>`}${m.tipo !== "ajuste" && !acr && !esCompra ? `<button class="btn" data-dup="${m.id}">Repetir</button>` : ""}<button class="btn danger" data-anular="${m.id}">Anular</button></div>`}`);
@@ -861,7 +865,7 @@
     if (!needMe()) return;
     const m = movPorId(id);
     openSheet(`<div class="sh"><h3>Anular movimiento</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <form class="form" id="af"><p class="note">Se deja de contar en saldos y resúmenes, pero queda visible tachado con tu nombre y el motivo. <b>${esc(m.detalle || TIPOS[m.tipo].l)} · ${fmt(m.monto)}</b></p>
+      <form class="form" id="af"><p class="note">Se deja de contar en saldos y resúmenes, pero queda visible tachado con tu nombre y el motivo. <b>${esc(m.detalle || TIPOS[m.tipo].l)} · ${fmt(m.monto)}</b></p>${partesMov(m).length ? `<p class="note">Esta venta se pagó con ${esc(partesTxt(partesMov(m)))}. Se anulan todas las partes y la comanda vuelve a quedar sin cobrar.</p>` : ""}
       <label class="fl"><span>¿Por qué se anula?</span><input id="aMot" required maxlength="120" placeholder="Ej: cargado dos veces"></label>
       <div class="chips">${["Cargado dos veces", "Monto equivocado", "Era de prueba", "No se hizo"].map((x) => `<button type="button" class="chip" data-mot="${x}">${x}</button>`).join("")}</div>
       <p class="err" id="aerr" hidden></p>

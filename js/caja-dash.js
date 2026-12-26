@@ -60,6 +60,13 @@ window.CajaDash = function (K) {
   const n = (v, a, b) => v + " " + (v === 1 ? a : b);
 
   /* ---------- datos ---------- */
+  // una comanda del Local cobrada con varios métodos tiene una entrada por parte y los productos van en la primera (migración 092):
+  // acá es una sola venta, con todo lo cobrado
+  function juntarPartes(ms) {
+    const parte = (m) => (/^comanda-parte:([0-9a-f-]{36}):/.exec(m.legacy_id || "") || [])[1], por = {}, ids = new Set(ms.map((m) => m.id));
+    ms.forEach((m) => { const k = parte(m); if (k && ids.has(k)) { const x = por[k] || (por[k] = { m: 0, c: 0 }); x.m += Number(m.monto) || 0; x.c += Number(m.comision) || 0; } });
+    return ms.filter((m) => { const k = parte(m); return !(k && ids.has(k)); }).map((m) => (por[m.id] ? { ...m, monto: Number(m.monto) + por[m.id].m, comision: (Number(m.comision) || 0) + por[m.id].c } : m));
+  }
   async function load() {
     const desde = mesAtras(hoyK(), 3), desdeIso = new Date(desde + "T00:00:00-03:00").toISOString();
     const r = await Promise.all([
@@ -79,7 +86,7 @@ window.CajaDash = function (K) {
       sb.from("local_productos").select("id, nombre, receta_id"),
     ]);
     const [o, m, c, s, it, ins, pre, rec, lin, prods, cfg, fj, lco, lpr] = r;
-    D.orders = fail(o); D.movs = fail(m).flatMap((x) => (Number(x.comision) ? [x, { id: "com:" + x.id, fecha: x.fecha, tipo: "gasto", monto: x.comision, categoria_id: "comisiones" }] : [x])); D.cats = {}; (c.data || []).forEach((x) => (D.cats[x.id] = x.nombre));
+    D.orders = fail(o); D.movs = juntarPartes(fail(m)).flatMap((x) => (Number(x.comision) ? [x, { id: "com:" + x.id, fecha: x.fecha, tipo: "gasto", monto: x.comision, categoria_id: "comisiones" }] : [x])); D.cats = {}; (c.data || []).forEach((x) => (D.cats[x.id] = x.nombre));
     D.stock = s.error ? null : { movs: s.data || [], items: {} }; if (D.stock) (it.data || []).forEach((x) => (D.stock.items[x.id] = x.nombre));
     D.costos = ins.error || pre.error || rec.error || lin.error ? null : CC.crear({ ins: ins.data, precios: pre.data, rec: rec.data, lin: lin.data, prods: fail(prods), lcostos: lco.data || [], lprods: lpr.data || [] }); // sin la 087, lo del Local queda sin costo
     D.prods = prods.data || [];

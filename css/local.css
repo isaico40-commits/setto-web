@@ -119,6 +119,14 @@ body.local{background:var(--bg);min-height:100vh}
 .pagos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pagos button{border:2px solid var(--turquesa);background:var(--card);color:var(--turquesa);border-radius:16px;padding:14px 8px;font-weight:700;font-size:.95rem}
 .pagos button[aria-pressed="true"]{background:var(--turquesa);color:#fff}
+.divp{display:grid;gap:8px}
+.dvr{display:grid;grid-template-columns:minmax(0,1fr) 118px auto;gap:8px;align-items:center}
+.dvr label{font-weight:700;color:var(--turquesa);font-size:.95rem}
+.dvr .inp{text-align:right;font-size:1.05rem}
+.dvr button{border:1.5px solid var(--turquesa);background:var(--card);color:var(--turquesa);border-radius:999px;padding:10px 12px;font-weight:600;font-size:.82rem;white-space:nowrap}
+.dvst{text-align:center;font-size:1.05rem;color:#8a2a22}
+.dvst.ok{color:var(--turquesa);font-weight:700}
+.dvtog{justify-self:center;padding:6px}
 .vuelto{font-size:1.1rem;text-align:center}
 .vuelto b{font-family:var(--display);font-size:1.8rem;color:var(--turquesa)}
 .tg{display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:.92rem}
