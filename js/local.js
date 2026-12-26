@@ -46,6 +46,12 @@
 
   /* ---------- estado ---------- */
   const PAGOS = [["efectivo", "Efectivo"], ["qr", "QR Mercado Pago"], ["transferencia", "Transferencia"], ["tarjeta", "Tarjeta"]];
+  /* pago dividido (migración 092): comandas.pagos = [{medio, monto}]; sin eso, un solo método por el total */
+  const partesDe = (c) => (Array.isArray(c.pagos) && c.pagos.length ? c.pagos.map((x) => ({ medio: x.medio || null, monto: Number(x.monto) || 0 })) : [{ medio: (PAGOS.find(([, l]) => l === c.pago) || [])[0] || (c.cuenta_id === "efectivo" ? "efectivo" : null), monto: Number(c.total) || 0 }]);
+  const dividida = (c) => Array.isArray(c.pagos) && c.pagos.length > 1;
+  const medioTxt = (k, corto) => (corto && k === "qr" ? "QR" : (PAGOS.find((x) => x[0] === k) || [])[1] || "Mercado Pago");
+  const pagoTxt = (c) => (dividida(c) ? partesDe(c).map((x) => `${medioTxt(x.medio, true)} ${money(x.monto)}`).join(" + ") : c.pago || "");
+  const vueltoDe = (c) => c.paga_con - (dividida(c) ? partesDe(c).filter((x) => x.medio === "efectivo").reduce((a, x) => a + x.monto, 0) : c.total);
   const CATS_BASE = [["sets", "Sets"], ["dirty", "Dirty"], ["caliente", "Cafetería caliente"], ["smoothies", "Smoothies"], ["licuados", "Licuados"], ["limonadas", "Limonadas"], ["milkshakes", "Milkshakes"], ["mochis", "Mochis"], ["promos", "Promos"], ["comida", "Para comer"], ["extras", "Extras"], ["otros", "Otros"]];
   const VISTAS = ["tickear", "pedidos", "hoy", "membresias"];
   const vistaDe = (h) => (h === "barra" ? "pedidos" : VISTAS.includes(h) ? h : null);
@@ -213,7 +219,7 @@
       // comandas de los días anteriores, de a 1000 (tope de la API)
       const prev = [];
       for (let i = 0; ; i += 1000) {
-        const x = fail(await T("comandas", "id, dia, items, subtotal, total, pago, pagado, estado").eq("pagado", true).neq("estado", "anulada").gte("dia", restaDias(dia, DIAS_PROM)).lt("dia", dia).order("created_at").order("id").range(i, i + 999));
+        const x = fail(await T("comandas", "id, dia, items, subtotal, total, pago, pagos, cuenta_id, pagado, estado").eq("pagado", true).neq("estado", "anulada").gte("dia", restaDias(dia, DIAS_PROM)).lt("dia", dia).order("created_at").order("id").range(i, i + 999));
         prev.push(...x); if (x.length < 1000) break;
       }
       G.K = CostosCalc.crear({ ins, precios, rec, lin, prods, lcostos: lc, lprods: lp });
@@ -229,8 +235,8 @@
     cs.forEach((c) => {
       if (!c.pagado || c.estado === "anulada") return;
       const total = Number(c.total) || 0, items = c.items || [], sub = items.reduce((a, i) => a + (Number(i.subtotal) || 0), 0), f = sub > 0 ? total / sub : 0; // el descuento se reparte entre los productos
-      const medio = (PAGOS.find(([, l]) => l === c.pago) || [])[0], calc = G.K.en(c.dia);
-      A.n++; A.bruto += total; A.com += (total * (G.com[medio] || 0)) / 100;
+      const calc = G.K.en(c.dia);
+      A.n++; A.bruto += total; partesDe(c).forEach((x) => { A.com += (x.monto * (G.com[x.medio] || 0)) / 100; });
       items.forEach((i) => {
         const v = (Number(i.subtotal) || 0) * f, r = calc.item(i), nom = i.nombre + (i.size ? " " + i.size : ""), x = A.prods[nom] || (A.prods[nom] = { q: 0, v: 0, c: 0, ok: true });
         x.q += Number(i.qty) || 0; x.v += v;
@@ -652,28 +658,59 @@
   function cobrarSheet(comanda) {
     // comanda = null → la comanda que se está tickeando; si no, una ya mandada que quedó sin cobrar
     const tot = comanda ? comanda.total : total();
-    C = { comanda, total: tot, pago: ls.get("setto-local-pago", "efectivo"), con: null, facturar: comanda && comanda.facturar != null ? comanda.facturar : arcaDef() };
+    C = { comanda, total: tot, pago: ls.get("setto-local-pago", "efectivo"), con: null, div: null, facturar: comanda && comanda.facturar != null ? comanda.facturar : arcaDef() };
     drawCobro();
   }
-  function drawCobro() {
-    const { total: tot, pago, con } = C;
-    const sug = [...new Set([tot, Math.ceil(tot / 1000) * 1000, Math.ceil(tot / 5000) * 5000, Math.ceil(tot / 10000) * 10000, Math.ceil(tot / 20000) * 20000].filter((x) => x >= tot))].slice(0, 5);
-    const vuelto = con != null && con >= tot ? con - tot : null;
-    openSheet(`<div class="sh"><h3>Cobrar ${C.comanda ? `#${C.comanda.numero}` : ""}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
-      <div class="cob-tot num">${money(tot)}</div>
-      <div class="og"><span class="eyebrow">¿Cómo paga?</span><div class="pagos">${PAGOS.map(([k, l]) => `<button data-pago="${k}" aria-pressed="${k === pago}">${l}</button>`).join("")}</div></div>
-      ${pago === "efectivo" && tot > 0 ? `<div class="og"><span class="eyebrow">Paga con (opcional)</span><div class="chips">${sug.map((v) => `<button data-con="${v}" aria-pressed="${con === v}">${v === tot ? "Justo" : money(v)}</button>`).join("")}</div>
+  /* pago dividido: C.div = { medio: monto } mientras se reparte; null = un solo método */
+  const divPartes = () => PAGOS.map(([k]) => ({ medio: k, monto: C.div[k] || 0 })).filter((x) => x.monto > 0);
+  const divFalta = () => C.total - divPartes().reduce((a, x) => a + x.monto, 0);
+  const divOk = () => divFalta() === 0 && divPartes().length > 1;
+  const aCobrarEfe = () => (C.div ? C.div.efectivo || 0 : C.pago === "efectivo" ? C.total : 0);
+  function divEstado() {
+    const f = divFalta(), n = divPartes().length;
+    return f > 0 ? `Falta repartir <b class="num">${money(f)}</b>` : f < 0 ? `Te pasaste por <b class="num">${money(-f)}</b>` : n < 2 ? "Poné al menos dos formas de pago" : "✓ Suma justo el total";
+  }
+  function divHtml() {
+    return `<div class="divp">${PAGOS.map(([k, l]) => `<div class="dvr"><label for="dv-${k}">${l}</label><input class="inp num" id="dv-${k}" data-dv="${k}" inputmode="numeric" placeholder="$0" autocomplete="off" value="${C.div[k] || ""}"><button data-dvresto="${k}" aria-label="Poner lo que falta en ${l}">Lo que falta</button></div>`).join("")}</div>
+      <p class="dvst${divOk() ? " ok" : ""}" id="dvSt" aria-live="polite">${divEstado()}</p>`;
+  }
+  function pagaConHtml() {
+    const base = aCobrarEfe(), con = C.con; if (!(base > 0)) return "";
+    const sug = [...new Set([base, Math.ceil(base / 1000) * 1000, Math.ceil(base / 5000) * 5000, Math.ceil(base / 10000) * 10000, Math.ceil(base / 20000) * 20000].filter((x) => x >= base))].slice(0, 5);
+    return `<div class="og"><span class="eyebrow">${C.div ? "Los " + money(base) + " en efectivo los paga con" : "Paga con"} (opcional)</span><div class="chips">${sug.map((v) => `<button data-con="${v}" aria-pressed="${con === v}">${v === base ? "Justo" : money(v)}</button>`).join("")}</div>
         <input class="inp num" id="cCon" inputmode="numeric" placeholder="Otro monto" value="${con != null && !sug.includes(con) ? con : ""}">
-        ${vuelto != null ? `<p class="vuelto">Vuelto <b class="num">${money(vuelto)}</b></p>` : con != null ? `<p class="err">No alcanza</p>` : ""}</div>` : ""}
-      ${arcaOn() ? `<div class="og"><span class="eyebrow">¿Lleva factura?</span><div class="chips fct"><button data-cfact="1" aria-pressed="${C.facturar}">Facturar</button><button data-cfact="0" aria-pressed="${!C.facturar}">Sin factura</button></div></div>` : ""}
-      <button class="btn solid big wide" data-cobok ${S.sending || (con != null && con < tot) ? "disabled" : ""}>${S.sending ? "Guardando…" : C.comanda ? "Cobrar" : "Cobrar"}</button>`);
+        ${con != null ? (con >= base ? `<p class="vuelto">Vuelto <b class="num">${money(con - base)}</b></p>` : `<p class="err">No alcanza</p>`) : ""}</div>`;
+  }
+  const cobroMal = () => S.sending || (C.div && !divOk()) || (!C.cambiar && C.con != null && aCobrarEfe() > 0 && C.con < aCobrarEfe());
+  // al escribir un monto se actualiza solo lo de alrededor, así el teclado no pierde el foco
+  function divRefresh() {
+    const st = $("#dvSt"); if (st) { st.innerHTML = divEstado(); st.classList.toggle("ok", divOk()); }
+    const pc = $("#dvCon"); if (pc) pc.innerHTML = pagaConHtml();
+    const b = $("#sheet [data-cobok]"); if (b) b.disabled = cobroMal();
+  }
+  function drawCobro() {
+    const { total: tot, pago } = C;
+    openSheet(`<div class="sh"><h3>${C.cambiar ? `#${C.comanda.numero} · Dividir el pago` : `Cobrar ${C.comanda ? `#${C.comanda.numero}` : ""}`}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+      <div class="cob-tot num">${money(tot)}</div>
+      <div class="og"><span class="eyebrow">${C.div ? "¿Cuánto con cada uno?" : "¿Cómo paga?"}</span>${C.div ? divHtml() : `<div class="pagos">${PAGOS.map(([k, l]) => `<button data-pago="${k}" aria-pressed="${k === pago}">${l}</button>`).join("")}</div>`}
+        ${C.cambiar || !(tot > 1) ? "" : `<button class="linkbtn dvtog" data-dvtog>${C.div ? "‹ Pagar con un solo método" : "Dividir entre varios métodos"}</button>`}</div>
+      ${C.cambiar ? "" : `<div id="dvCon">${pagaConHtml()}</div>`}
+      ${arcaOn() && !C.cambiar ? `<div class="og"><span class="eyebrow">¿Lleva factura?</span><div class="chips fct"><button data-cfact="1" aria-pressed="${C.facturar}">Facturar</button><button data-cfact="0" aria-pressed="${!C.facturar}">Sin factura</button></div></div>` : ""}
+      <button class="btn solid big wide" data-cobok ${cobroMal() ? "disabled" : ""}>${S.sending ? "Guardando…" : C.cambiar ? "Guardar" : "Cobrar"}</button>`);
+  }
+  async function dividirExistente() {
+    if (S.sending || !needMe()) return;
+    S.sending = true; drawCobro();
+    const c = await rpc("local_dividir_pago", { p_id: C.comanda.id, p_pagos: divPartes(), p_quien: S.me }, (x) => `#${x.numero}: ${pagoTxt(x)}`);
+    S.sending = false; if (c) { closeSheet(); render(); } else if (C) drawCobro();
   }
   async function enviar(pago, con) {
     if (S.sending || !S.ticket.length || !needMe()) return;
+    const partes = pago && C && C.div ? divPartes() : null, pcon = pago && C && aCobrarEfe() > 0 && con != null ? con : null;
     S.sending = true; redrawTicket(); if (C) drawCobro();
     try {
-      let c = fail(await sb.rpc("local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, p_pago: pago || null, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || (telOk(S.tel) ? S.tel : null) } : {}) }));
-      if (pago) ls.set("setto-local-pago", pago);
+      let c = fail(await sb.rpc(partes ? "local_crear_dividido" : "local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, ...(partes ? { p_pagos: partes } : { p_pago: pago || null }), p_paga_con: pcon, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || (telOk(S.tel) ? S.tel : null) } : {}) }));
+      if (pago && !partes) ls.set("setto-local-pago", pago);
       const fact = C ? C.facturar : arcaDef();
       if (pago && arcaOn() && c.facturar != null && c.facturar !== fact) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: fact })); } catch (_) {} }
       // Club: la comanda ya salió; si falla el sello, no se frena nada y se puede sumar después desde "Hoy"
@@ -683,7 +720,7 @@
       S.comandas = [c, ...S.comandas.filter((x) => x.id !== c.id)];
       closeSheet(); document.body.classList.remove("tk-on");
       S.sending = false; render();
-      toast(`Comanda #${c.numero} en Pedidos${pago ? " · cobrada" : " · sin cobrar"}${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}${club ? (c.sellos ? ` · +${c.sellos} sello (${club.tarjeta.sellos}/${club.tarjeta.meta})` : c.pagado ? "" : " · el sello se suma al cobrar") : ""}`);
+      toast(`Comanda #${c.numero} en Pedidos${pago ? " · cobrada" : " · sin cobrar"}${c.paga_con && vueltoDe(c) > 0 ? ` · vuelto ${money(vueltoDe(c))}` : ""}${club ? (c.sellos ? ` · +${c.sellos} sello (${club.tarjeta.sellos}/${club.tarjeta.meta})` : c.pagado ? "" : " · el sello se suma al cobrar") : ""}`);
       if (clubErr) setTimeout(() => toast(`No se sumó al Club: ${clubErr}. Probá desde “Hoy”.`), 2700);
       if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
       if (S.print.auto) imprimir(c, S.print.cliente && c.pagado ? "ambos" : "comanda");
@@ -692,13 +729,14 @@
   }
   async function cobrarExistente(pago, con) {
     if (S.sending || !needMe()) return;
+    const partes = C.div ? divPartes() : null, pcon = aCobrarEfe() > 0 && con != null ? con : null;
     S.sending = true; drawCobro();
     try {
-      let c = fail(await sb.rpc("local_cobrar", { p_id: C.comanda.id, p_pago: pago, p_paga_con: pago === "efectivo" && con != null ? con : null, p_quien: S.me }));
+      let c = fail(await sb.rpc(partes ? "local_cobrar_dividido" : "local_cobrar", { p_id: C.comanda.id, ...(partes ? { p_pagos: partes } : { p_pago: pago }), p_paga_con: pcon, p_quien: S.me }));
       if (arcaOn() && c.facturar != null && c.facturar !== C.facturar) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: C.facturar })); } catch (_) {} }
-      ls.set("setto-local-pago", pago); S.sending = false; closeSheet();
+      if (!partes) ls.set("setto-local-pago", pago); S.sending = false; closeSheet();
       S.comandas = S.comandas.map((x) => (x.id === c.id ? c : x)); render();
-      toast(`#${c.numero} cobrada${pago === "efectivo" && con != null && con > c.total ? ` · vuelto ${money(con - c.total)}` : ""}${c.sellos ? ` · +${c.sellos} sello al Club` : ""}`);
+      toast(`#${c.numero} cobrada${c.paga_con && vueltoDe(c) > 0 ? ` · vuelto ${money(vueltoDe(c))}` : ""}${c.sellos ? ` · +${c.sellos} sello al Club` : ""}`);
       if (arcaOn() && c.factura_estado === "pendiente") c = await emitirFactura(c, true);
       if (S.print.auto && S.print.cliente) imprimir(c, "cliente");
     } catch (e) { S.sending = false; drawCobro(); toast(e.message); }
@@ -714,7 +752,7 @@
       <ul>${(c.items || []).map((i) => `<li><b class="num">${i.qty}×</b><div><b>${esc(i.nombre)}${i.size ? ` <small>${esc(i.size)}</small>` : ""}</b>${i.detalle ? `<span>${esc(i.detalle)}</span>` : ""}${i.nota ? `<em>“${esc(i.nota)}”</em>` : ""}</div><span class="ip num">${money(i.subtotal)}</span></li>`).join("")}</ul>
       ${c.nota ? `<p class="bnota">“${esc(c.nota)}”</p>` : ""}
       <div class="pdtot">${c.descuento ? `<span class="muted">Desc. −${money(c.descuento)}</span>` : ""}<span>Total</span><b class="num">${money(c.total)}</b></div>
-      <div class="pdpago">${c.pagado ? `<span class="tag ok">✓ ${esc(c.pago || "Cobrada")}</span>${c.paga_con ? `<span class="muted num">pagó ${money(c.paga_con)} · vuelto ${money(c.paga_con - c.total)}</span>` : ""}` : `<span class="tag sc">Sin cobrar</span>`}${c.phone ? `<span class="muted">Club ${ult4(c.phone)}${c.sellos ? " · +" + c.sellos + " sello" : ""}</span>` : ""}</div>
+      <div class="pdpago">${c.pagado ? `<span class="tag ok">✓ ${esc(pagoTxt(c) || "Cobrada")}</span>${c.paga_con ? `<span class="muted num">pagó ${money(c.paga_con)} · vuelto ${money(vueltoDe(c))}</span>` : ""}` : `<span class="tag sc">Sin cobrar</span>`}${c.phone ? `<span class="muted">Club ${ult4(c.phone)}${c.sellos ? " · +" + c.sellos + " sello" : ""}</span>` : ""}</div>
       <div class="bf">${ab
         ? `${c.pagado ? "" : `<button class="btn solid big" data-cobrarc="${c.id}">Cobrar ${money(c.total)}</button>`}<button class="btn ${c.pagado ? "solid big" : ""}" data-est="${c.id}:entregada">Entregado ✓</button>`
         : `<button class="linkbtn" data-est="${c.id}:barra">Reabrir</button>${c.pagado ? "" : `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>`}`}
@@ -771,7 +809,7 @@
   function anularSheet(id) {
     const c = S.comandas.find((x) => x.id === id); if (!c) return;
     openSheet(`<div class="sh"><h3>Anular comanda #${c.numero}${c.nombre ? " · " + esc(c.nombre) : ""}</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
-      <p class="muted">${money(c.total)} · ${c.pagado ? `cobrada con ${esc(c.pago || "")}. La venta se saca de la Caja y los productos vuelven al stock.` : "sin cobrar."}</p>
+      <p class="muted">${money(c.total)} · ${c.pagado ? `cobrada con ${esc(pagoTxt(c))}. La venta se saca de la Caja y los productos vuelven al stock.` : "sin cobrar."}</p>
       <label class="f">¿Por qué se anula?<input class="inp" id="anMot" maxlength="140" placeholder="Ej. se cargó dos veces" autocomplete="off"></label>
       <button class="btn big wide anbtn" data-anular="${c.id}">Anular${c.pagado ? " y sacar de la caja" : ""}</button>`);
     $("#anMot").focus();
@@ -783,13 +821,13 @@
     const act = S.comandas.filter((c) => c.estado !== "anulada");
     const cob = act.filter((c) => c.pagado), sin = act.filter((c) => !c.pagado);
     // la tarjeta no está en Mercado Pago hasta que Getnet la acredita: va en su propia tarjeta
-    const mp = PAGOS.filter(([k]) => k === "qr" || k === "transferencia").map(([k, l]) => [k === "qr" ? "QR" : l, cob.filter((c) => c.pago === l).reduce((a, c) => a + c.total, 0)]).filter((x) => x[1]);
-    const por = (cta) => cob.filter((c) => c.cuenta_id === cta).reduce((a, c) => a + c.total, 0);
+    const pp = cob.flatMap(partesDe), por = (...ks) => pp.filter((x) => ks.includes(x.medio)).reduce((a, x) => a + x.monto, 0);
+    const mp = ["qr", "transferencia"].map((k) => [medioTxt(k, true), por(k)]).filter((x) => x[1]);
     $("#view").innerHTML = `<div class="wrap hoy">
       <h1 class="h1">Hoy en el local</h1>
       <div class="kp hoyk"><div><span>Cobrado</span><b class="num">${money(cob.reduce((a, c) => a + c.total, 0))}</b><small>${cob.length} comanda${cob.length === 1 ? "" : "s"}</small></div>
-        <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(cob.filter((c) => c.pago !== "Tarjeta" && c.cuenta_id === "mp").reduce((a, c) => a + c.total, 0))}</b>${mp.map(([l, v]) => `<small class="num">${l} ${money(v)}</small>`).join("")}</div>
-        <div><span>Tarjeta</span><b class="num">${money(cob.filter((c) => c.pago === "Tarjeta").reduce((a, c) => a + c.total, 0))}</b><small>Getnet la acredita después</small></div>
+        <div><span>Efectivo</span><b class="num">${money(por("efectivo"))}</b></div><div><span>Mercado Pago</span><b class="num">${money(por("qr", "transferencia", null))}</b>${mp.map(([l, v]) => `<small class="num">${l} ${money(v)}</small>`).join("")}</div>
+        <div><span>Tarjeta</span><b class="num">${money(por("tarjeta"))}</b><small>Getnet la acredita después</small></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
       ${gananciaHtml()}
       ${arcaTotHtml()}
@@ -797,7 +835,7 @@
       <ul class="hlist">${S.comandas.map((c) => `<li class="${c.estado === "anulada" ? "anul" : ""}"><button data-com="${c.id}">
           <b class="num">#${c.numero}</b><span class="hn">${esc(c.nombre || "Sin nombre")}<small>${hora(c.created_at)} · ${(c.items || []).reduce((a, i) => a + i.qty, 0)} prod. · ${esc(c.registro)}</small></span>
           <span class="he e-${c.estado}">${{ barra: "Abierto", lista: "Abierto", entregada: "Entregado", anulada: "Anulada" }[c.estado]}</span>
-          <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(c.pago || "") + (c.factura_estado === "emitida" ? " · Factura C" : factPend(c) ? " · factura pendiente" : "") : "Sin cobrar"}</small></span></button>
+          <span class="hp"><b class="num">${money(c.total)}</b><small>${c.estado === "anulada" ? "" : c.pagado ? esc(dividida(c) ? "Pago dividido" : c.pago || "") + (c.factura_estado === "emitida" ? " · Factura C" : factPend(c) ? " · factura pendiente" : "") : "Sin cobrar"}</small></span></button>
           ${c.estado !== "anulada" && !c.pagado ? `<button class="btn sm solid" data-cobrarc="${c.id}">Cobrar</button>` : ""}${c.estado !== "anulada" ? masBtn(c) : ""}</li>`).join("") || `<li class="muted" style="padding:16px">Todavía no hay comandas hoy.</li>`}</ul>
       <p class="kpinote">Lo cobrado ya está en la Caja como “Venta en el local”. Si anulás una comanda cobrada, la entrada de la Caja se anula y los mochis vuelven al stock.</p>
     </div>`;
@@ -820,7 +858,7 @@
       <div class="tk-tot"><span>Total</span><b class="num">${money(c.total)}</b></div>
       ${clubComandaHtml(c)}
       ${factComandaHtml(c)}
-      <p>${c.pagado ? `Cobrada · <b>${esc(c.pago || "")}</b>${c.paga_con ? ` · pagó con ${money(c.paga_con)}, vuelto ${money(c.paga_con - c.total)}` : ""}` : c.estado === "anulada" ? "" : "<b>Sin cobrar</b>"}</p>
+      <p>${c.pagado ? `Cobrada · <b>${esc(pagoTxt(c))}</b>${c.paga_con ? ` · pagó con ${money(c.paga_con)}, vuelto ${money(vueltoDe(c))}` : ""}` : c.estado === "anulada" ? "" : "<b>Sin cobrar</b>"}</p>
       ${c.estado === "anulada" ? "" : `<div class="og"><div class="chips">
         ${c.pagado ? "" : `<button data-cobrarc="${c.id}">Cobrar</button>`}
         ${c.pagado ? `<button data-cambpago="${c.id}">Cambiar forma de pago</button>` : ""}
@@ -889,8 +927,9 @@
   function cambiarPagoSheet(id) {
     const c = S.comandas.find((x) => x.id === id); if (!c) return;
     openSheet(`<div class="sh"><h3>#${c.numero} · ¿Cómo pagó?</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
-      <p class="muted">Ahora figura: ${esc(c.pago || "—")}. El cambio también se corrige en la Caja.</p>
-      <div class="pagos">${PAGOS.map(([k, l]) => `<button data-cpago="${c.id}:${k}" aria-pressed="${l === c.pago}">${l}</button>`).join("")}</div>`);
+      <p class="muted">Ahora figura: ${esc(pagoTxt(c) || "—")}. El cambio también se corrige en la Caja.</p>
+      <div class="pagos">${PAGOS.map(([k, l]) => `<button data-cpago="${c.id}:${k}" aria-pressed="${l === c.pago}">${l}</button>`).join("")}</div>
+      ${c.total > 1 ? `<button class="linkbtn dvtog" data-cdividir="${c.id}">${dividida(c) ? "Cambiar cuánto pagó con cada uno" : "Dividir entre varios métodos"}</button>` : ""}`);
   }
 
   /* ---------- impresión (ticket interno de 58/80 mm, con el diálogo del navegador) ---------- */
@@ -904,8 +943,8 @@
       ${(c.items || []).map((i) => `<div class="pt-r"><span>${i.qty}× ${esc(i.nombre)}${i.size ? " " + esc(i.size) : ""}</span><span>${money(i.subtotal)}</span></div>`).join("")}
       ${c.codigo_monto ? `<div class="pt-r"><span>Código ${esc(c.codigo || "")}</span><span>−${money(c.codigo_monto)}</span></div>` : ""}
       ${c.descuento - (c.codigo_monto || 0) > 0 ? `<div class="pt-r"><span>Descuento</span><span>−${money(c.descuento - (c.codigo_monto || 0))}</span></div>` : ""}<hr>
-      <div class="pt-r pt-t"><span>TOTAL</span><span>${money(c.total)}</span></div>${c.pagado ? `<div class="pt-r"><span>${esc(c.pago || "")}</span><span></span></div>` : ""}
-      ${c.paga_con ? `<div class="pt-r"><span>Pagó con</span><span>${money(c.paga_con)}</span></div><div class="pt-r"><span>Vuelto</span><span>${money(c.paga_con - c.total)}</span></div>` : ""}
+      <div class="pt-r pt-t"><span>TOTAL</span><span>${money(c.total)}</span></div>${c.pagado ? (dividida(c) ? partesDe(c).map((x) => `<div class="pt-r"><span>${medioTxt(x.medio)}</span><span>${money(x.monto)}</span></div>`).join("") : `<div class="pt-r"><span>${esc(c.pago || "")}</span><span></span></div>`) : ""}
+      ${c.paga_con ? `<div class="pt-r"><span>Pagó con</span><span>${money(c.paga_con)}</span></div><div class="pt-r"><span>Vuelto</span><span>${money(vueltoDe(c))}</span></div>` : ""}
       ${c.sellos ? `<hr><div class="pt-m">Setto Club: sumaste ${c.sellos} sello${c.sellos === 1 ? "" : "s"} · ${ult4(c.phone)}</div>` : ""}
       ${fiscalHtml(c)}
       ${qrResenaHtml(c)}
@@ -1320,7 +1359,8 @@
     else if (t.id === "maDir" && MA) MA.dir = t.value;
     else if (t.id === "oNota" && O) O.nota = t.value;
     else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty); }
-    else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
+    else if (t.dataset && t.dataset.dv && C && C.div) { const v = parseMoney(t.value); C.div[t.dataset.dv] = isNaN(v) ? 0 : v; if (t.dataset.dv === "efectivo") C.con = null; divRefresh(); }
+    else if (t.id === "cCon" && C) { const v = parseMoney(t.value); C.con = isNaN(v) ? null : v; const pos = t.selectionStart; if (C.div) { divRefresh(); } else drawCobro(); const n = $("#cCon"); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "tkWa") { S.wa = e.target.checked; return; }
@@ -1343,7 +1383,7 @@
     if (e.key === "Enter" && ["tkCod", "tkCodTel"].includes(e.target.id)) { e.preventDefault(); const b = $("[data-codok]"); if (b && !b.disabled) b.click(); return; }
     if (e.key === "Enter" && e.target.id === "kNueva") { e.preventDefault(); const b = $("[data-kadd]"); if (b) b.click(); return; }
     if (e.key === "Enter" && e.target.id === "cTel") { e.preventDefault(); const b = $("[data-clubc]"); if (b && !b.disabled) b.click(); return; }
-    if (e.key === "Enter" && e.target.id === "cCon") { e.preventDefault(); const b = $("[data-cobok]"); if (b && !b.disabled) b.click(); }
+    if (e.key === "Enter" && (e.target.id === "cCon" || (e.target.dataset && e.target.dataset.dv))) { e.preventDefault(); const b = $("[data-cobok]"); if (b && !b.disabled) b.click(); }
   });
   document.addEventListener("click", async (e) => {
     // con el menú abierto, un toque afuera solo lo cierra (no dispara Cobrar ni Entregado sin querer)
@@ -1485,9 +1525,11 @@
     /* cobro */
     if (C) {
       if (d.pago) { C.pago = d.pago; if (d.pago !== "efectivo") C.con = null; return drawCobro(); }
+      if (d.dvtog !== undefined) { C.div = C.div ? null : {}; C.con = null; drawCobro(); const i = $("#dv-efectivo"); if (i) i.focus(); return; }
+      if (d.dvresto) { const k = d.dvresto, v = divFalta() + (C.div[k] || 0); C.div[k] = Math.max(0, v); if (k === "efectivo") C.con = null; return drawCobro(); }
       if (d.con) { C.con = C.con === +d.con ? null : +d.con; return drawCobro(); }
       if (d.cfact !== undefined) { C.facturar = d.cfact === "1"; return drawCobro(); }
-      if (d.cobok !== undefined) return C.comanda ? cobrarExistente(C.pago, C.con) : enviar(C.pago, C.con);
+      if (d.cobok !== undefined) return C.cambiar ? dividirExistente() : C.comanda ? cobrarExistente(C.pago, C.con) : enviar(C.pago, C.con);
     }
     /* pedidos y hoy */
     if (d.est) { const [id, est] = d.est.split(":"); b.disabled = true; const c = await rpc("local_estado", { p_id: id, p_estado: est }, (x) => (est === "entregada" ? `#${x.numero} entregado ✓` : `#${x.numero} reabierto`)); if (c && !$("#sheet").hidden) closeSheet(); return render(); }
@@ -1510,6 +1552,11 @@
       return;
     }
     if (d.cobrarc) { const c = S.comandas.find((x) => x.id === d.cobrarc); if (c) cobrarSheet(c); return; }
+    if (d.cdividir) {
+      const c = S.comandas.find((x) => x.id === d.cdividir); if (!c) return;
+      C = { comanda: c, total: c.total, pago: null, con: null, cambiar: true, div: dividida(c) ? Object.fromEntries(partesDe(c).filter((x) => x.medio).map((x) => [x.medio, x.monto])) : {} };
+      drawCobro(); const i = $("#dv-efectivo"); if (i) i.focus(); return;
+    }
     if (d.cambpago) return cambiarPagoSheet(d.cambpago);
     if (d.cpago) { if (!needMe()) return; const [id, k] = d.cpago.split(":"); const c = await rpc("local_cambiar_pago", { p_id: id, p_pago: k, p_quien: S.me }, (x) => `#${x.numero}: ${x.pago}`); if (c) { closeSheet(); render(); } return; }
     if (d.anular) {
