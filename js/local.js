@@ -3,7 +3,7 @@
   - Los precios que se ven acá son solo para mostrar: la base los vuelve a calcular (local_crear, migración 058).
   - Cobrar crea la entrada en la Caja (categoría "Venta en el local") y descuenta los mochis del stock.
   - Vistas: #tickear (caja del mostrador), #pedidos (comandas abiertas con detalle, total y pago, para rechequear)
-    y #hoy (comandas del día). La vieja #barra abre #pedidos.
+    y #hoy (comandas del día). La vieja #barra abre #pedidos. #agenda (calendario, tareas y turnos) está en js/local-agenda.js.
   - Categorías del mostrador: settings.local_categorias = { cats: [{id, nombre}], asign: { "p:<id>" | "lp:<id>": cat } }.
     Sin ajuste, cada producto cae en su categoría por defecto (catDefault). Se editan con "✎ Ordenar" (sin migración).
   - Categoría "Local": productos que no están en la web (facturas, etc., tabla local_productos, migración 062).
@@ -56,7 +56,7 @@
   const pagoTxt = (c) => (dividida(c) ? partesDe(c).map((x) => `${medioTxt(x.medio, true)} ${money(x.monto)}`).join(" + ") : c.pago || "");
   const vueltoDe = (c) => c.paga_con - (dividida(c) ? partesDe(c).filter((x) => x.medio === "efectivo").reduce((a, x) => a + x.monto, 0) : c.total);
   const CATS_BASE = [["sets", "Sets"], ["dirty", "Dirty"], ["caliente", "Cafetería caliente"], ["smoothies", "Smoothies"], ["licuados", "Licuados"], ["limonadas", "Limonadas"], ["milkshakes", "Milkshakes"], ["mochis", "Mochis"], ["promos", "Promos"], ["comida", "Para comer"], ["extras", "Extras"], ["otros", "Otros"]];
-  const VISTAS = ["tickear", "pedidos", "hoy", "membresias"];
+  const VISTAS = ["tickear", "pedidos", "hoy", "agenda", "membresias"];
   const vistaDe = (h) => (h === "barra" ? "pedidos" : VISTAS.includes(h) ? h : null);
   const S = {
     me: (() => { try { return localStorage.getItem("setto-caja-yo") || ""; } catch (_) { return ""; } })(),
@@ -321,6 +321,7 @@
     sb.channel("local-live").on("postgres_changes", { event: "*", schema: "public", table: "comandas" }, softReload).subscribe();
     sb.channel("local-membresias").on("postgres_changes", { event: "*", schema: "public", table: "membresia_pedidos" }, envReload).subscribe();
     loadMembresias().catch(() => {});
+    if (window.SettoAgenda) window.SettoAgenda.init();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) softReload(); });
     setInterval(() => { if (S.view !== "tickear" && !document.hidden) softReload(); if (!document.hidden && M.cargado) envReload(); }, 20000); // respaldo si se corta el tiempo real
     setInterval(() => { if (S.view === "pedidos" && !document.hidden && $("#sheet").hidden) render(); }, 30000); // los minutos de espera
@@ -331,7 +332,7 @@
     app.innerHTML = `<header class="cbar lbar"><div class="wrap">
         <a class="logo" href="index.html" title="Ver el sitio"><img src="img/logo.svg" alt="Setto"></a>
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
-        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span>${k === "membresias" ? `<span class="n ren" data-n="mren" hidden></span>` : ""}</button>`).join("")}</nav>
+        <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["agenda", "Agenda"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span>${k === "membresias" ? `<span class="n ren" data-n="mren" hidden></span>` : ""}</button>`).join("")}</nav>
         <span class="sp"></span>
         <button class="btn sm repobtn" data-repo title="Cargar lo que trajo el proveedor de facturas"><i class="masic">＋ </i>Reponer</button>
         <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club"><i class="masic">＋ </i>Club</button>
@@ -348,9 +349,13 @@
     const nb = $('[data-n="pedidos"]'), nh = $('[data-n="hoy"]');
     if (nb) { nb.textContent = enBarra; nb.hidden = !enBarra; }
     if (nh) { nh.textContent = sinCobrar; nh.hidden = !sinCobrar; nh.title = `${sinCobrar} sin cobrar`; }
+    agendaBadge();
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span>`;
-    ({ tickear: vTickear, pedidos: vPedidos, hoy: vHoy, membresias: vMembresias })[S.view]();
+    ({ tickear: vTickear, pedidos: vPedidos, hoy: vHoy, agenda: vAgenda, membresias: vMembresias })[S.view]();
   }
+  /* la Agenda (calendario, tareas y turnos) vive en js/local-agenda.js */
+  function vAgenda() { if (window.SettoAgenda && !(document.activeElement && document.activeElement.id === "agTit")) window.SettoAgenda.view(); }
+  function agendaBadge() { const n = window.SettoAgenda ? window.SettoAgenda.pendientes() : 0, el = $('[data-n="agenda"]'); if (el) { el.textContent = n; el.hidden = !n; el.title = `${n} tareas de hoy sin hacer`; } }
   function go(v) { closeMenu(); S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); if (v === "membresias" && M.cargado) loadMembresias().then(() => { if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }); }
 
   /* ---------- TICKEAR ---------- */
@@ -1786,5 +1791,6 @@
   });
   window.addEventListener("hashchange", () => { const v = vistaDe(location.hash.slice(1)); if (v && v !== S.view) go(v); });
 
+  window.SettoLocal = { sb, S, esc, toast, openSheet, closeSheet, fail, needMe, hoy, hora, badges: agendaBadge };
   start();
 })();
