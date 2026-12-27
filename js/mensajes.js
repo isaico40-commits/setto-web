@@ -50,7 +50,7 @@
   const SELLO_RESENA = "Como es tu primera compra en la web, si nos dejás tu reseña con un comentario o una foto, te regalamos 1 sello extra del Setto Club 🎁";
   // datos de transferencia (Panel → Ajustes → Formas de pago, settings.transferencia).
   // Mientras no se guarden, valen estos; si se guardan vacíos, no se muestra nada.
-  const TRANSF_DEF = { alias: "setto.mdp", titular: "Isaias Martin Garcia" };
+  const TRANSF_DEF = { alias: "setto.club", titular: "Isaias Martin Garcia" };
   function transferencia(settings) {
     const t = settings && settings.transferencia;
     const v = t && typeof t === "object" ? t : TRANSF_DEF;
