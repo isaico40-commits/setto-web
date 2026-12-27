@@ -1407,7 +1407,7 @@
   function tRow(t) {
     const done = t.estado === "hecha";
     return `<div class="it ${done ? "done" : ""}"><button class="ck ${done ? "on" : ""}" data-tck="${t.id}" aria-label="${done ? "Reabrir" : "Marcar hecha"}">${done ? "✓" : ""}</button>
-      <button class="t" data-topen="${t.id}"><b>${esc(t.titulo)}</b><span>${esc(t.asignada === "Cualquiera" ? "Cualquiera" : "Para " + t.asignada)}${done ? ` · hecha por ${esc(t.hecha_por || "")} ${t.hecha_at ? cuando(t.hecha_at) : ""}` : ` · ${esc(t.creada_por)}`}</span></button>
+      <button class="t" data-topen="${t.id}"><b>${esc(t.titulo)}</b><span>${esc(t.asignada === "Cualquiera" ? "Cualquiera" : "Para " + t.asignada)}${done ? ` · hecha por ${esc(t.hecha_por || "")} ${t.hecha_at ? cuando(t.hecha_at) : ""}` : `${t.vence ? ` · para el ${+t.vence.slice(8)}/${+t.vence.slice(5, 7)}` : ""} · ${esc(t.creada_por)}`}</span></button>
       ${!done && t.prioridad !== "media" ? `<span class="pri ${t.prioridad}">${PRI[t.prioridad]}</span>` : ""}</div>`;
   }
   function tareaSheet(id) {

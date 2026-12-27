@@ -439,3 +439,97 @@ details.anul .inp{width:100%;margin:8px 0;padding:10px 12px}
 }
 .lbar .masic{font-style:normal}
 @media (max-width:760px){.lbar .masic{display:none}}
+
+/* ---------- AGENDA (js/local-agenda.js) ---------- */
+.agenda{max-width:1160px;padding-block:18px 50px}
+.agh{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:14px}
+.agenda .chips,.lsheet .chips{display:flex;flex-wrap:wrap;gap:6px}
+.agmodo button{border:1.5px solid var(--turquesa);background:var(--card);color:var(--turquesa);border-radius:999px;padding:7px 14px;font-size:.84rem;font-weight:600}
+.agmodo button[aria-pressed="true"]{background:var(--turquesa);color:#fff}
+.agnav{display:flex;align-items:center;gap:8px;margin-left:auto}
+.agnav b{min-width:150px;text-align:center;font-size:.95rem}
+.agnav b::first-letter{text-transform:uppercase}
+.agcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.agd{border:1.5px solid color-mix(in srgb,var(--turquesa) 28%,transparent);background:var(--card);border-radius:16px;padding:8px;display:flex;flex-direction:column;gap:6px;text-align:left;min-width:0;min-height:170px}
+.agcal.mes .agd{min-height:112px}
+.agd:hover{border-color:var(--turquesa)}
+.agd[aria-pressed="true"]{border:2px solid var(--turquesa);padding:7.5px;background:color-mix(in srgb,var(--menta) 45%,var(--card))}
+.agd.fuera{opacity:.5}
+.agn{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.agn small{font-size:.74rem;font-weight:600;color:var(--ink-2)}
+.agn b{font-size:1rem;line-height:28px;min-width:28px;text-align:center}
+.hoyd .agn b{background:var(--turquesa);color:#fff;border-radius:999px}
+.agq{display:none}
+.agq i,.agav{font-style:normal;border-radius:50%;background:var(--menta);display:grid;place-items:center;font-weight:700}
+.agx{display:grid;gap:3px;font-size:.74rem;line-height:1.25;align-content:start;flex:1;min-width:0}
+.agx em{font-style:normal;font-weight:700;color:var(--turquesa)}
+.agx span,.agx em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.semana .agx span{white-space:normal}
+.agx .fin{color:var(--ink-2);text-decoration:line-through}
+.agx small{color:var(--ink-2)}
+.agb{height:5px;border-radius:3px;background:color-mix(in srgb,var(--turquesa) 14%,transparent);overflow:hidden}
+.agb i{display:block;height:100%;background:var(--coral)}
+.agb.full i{background:var(--turquesa)}
+.agdt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:24px 0 12px}
+.agdt h2{font-size:1.5rem}
+.agcols{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:28px;align-items:start}
+.agcols h3{font-size:1.15rem;margin-bottom:8px}
+.agcols h4{font:600 .86rem var(--texto);color:var(--turquesa);margin:16px 0 4px}
+.agcols h4 small{color:var(--ink-2);font-weight:500}
+.agcols ul{list-style:none;margin:0;padding:0}
+.ageq li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 18%,transparent)}
+.ageq li > div{flex:1;min-width:0;display:grid;gap:1px;justify-items:start}
+.ageq li span{font-size:.8rem}
+.agav{width:34px;height:34px;flex:none;font-size:.9rem}
+.ageq li.in .agav{background:var(--turquesa);color:#fff}
+.agtur{border:0;background:none;padding:2px 0;font-size:.84rem;text-align:left;color:var(--ink-2);line-height:1.35}
+.agtur b{color:var(--ink);margin-right:6px}.agtur span{display:block}
+.agtur i{font-style:normal;color:var(--turquesa)}
+.agplus{border:0;background:none;color:var(--turquesa);width:36px;height:36px;flex:none;font-size:1rem}
+.ageq .btn.sm{min-height:38px}
+.ageq .linkbtn{margin-top:10px}
+.agadd{display:flex;gap:8px;margin-bottom:6px}
+.agadd #agTit{flex:1;min-width:0;padding:10px 12px}
+.agadd select{padding:10px 8px;max-width:130px}
+.agvac{font-size:.88rem;padding:6px 0}
+.agfh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:26px}
+.agfh h3{margin:0}
+.agtar > .agl + h3{margin-top:26px}
+.agl li{display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 16%,transparent)}
+.agl li > .btn.sm{align-self:center;flex:none;text-decoration:none}
+.agck{width:44px;height:44px;margin:-6px 0 -6px -8px;flex:none;border:0;background:none;display:grid;place-items:center;color:transparent;position:relative;font-weight:700}
+.agck::before{content:"";position:absolute;inset:9px;border:2px solid var(--turquesa);border-radius:9px;background:var(--card)}
+.agck[aria-checked="true"]{color:#fff}
+.agck[aria-checked="true"]::before{background:var(--turquesa);z-index:0}
+.agck[aria-checked="true"]::after{content:"✓";position:absolute;z-index:1}
+.agck:disabled{opacity:.4;cursor:default}
+.agt{flex:1;min-width:0;border:0;background:none;padding:4px 0;text-align:left;display:grid;gap:2px}
+.agt b{font-weight:600;font-size:.95rem;line-height:1.3}
+.agt span{font-size:.79rem;color:var(--ink-2);line-height:1.35}
+.agt .pista{color:var(--turquesa);font-weight:600}
+.agt .tarde{color:#9b2c2c;font-weight:600}
+.agl li.fin b{text-decoration:line-through;color:var(--ink-2);font-weight:500}
+.agpri{align-self:center;background:var(--coral-2);border-radius:999px;padding:3px 10px;font-size:.74rem;font-weight:700}
+.aghs{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.aghs label{display:grid;gap:4px;font-size:.82rem;font-weight:600;color:var(--ink-2);min-width:0}
+.lsheet .chips button[data-agset]{border:1.5px solid var(--turquesa);background:var(--card);color:var(--turquesa);border-radius:999px;font-weight:600;padding:9px 13px;font-size:.88rem}
+.lsheet .chips button[data-agset][aria-pressed="true"]{background:var(--turquesa);color:#fff}
+.og > .linkbtn{justify-self:start}
+@media (max-width:860px){
+  .agcols{grid-template-columns:minmax(0,1fr);gap:26px}
+  .agcal{gap:4px}
+  .agd,.agcal.mes .agd{min-height:0;padding:6px 4px;border-radius:12px;align-items:center;gap:4px}
+  .agd[aria-pressed="true"]{padding:5.5px 3.5px}
+  .agn{flex-direction:column;gap:0}
+  .mes .agn small{display:none}
+  .agx{display:none}
+  .agq{display:flex;gap:1px;min-height:16px}
+  .agq i{width:16px;height:16px;font-size:.6rem}.agq i + i{margin-left:-5px}
+  .agb{width:80%}
+}
+@media (max-width:560px){
+  .agenda{padding-inline:16px}
+  .agnav{margin-left:0;width:100%}.agnav b{flex:1;min-width:0}
+  .agadd{flex-wrap:wrap}.agadd #agTit{flex:1 0 100%}.agadd select{flex:1;max-width:none}
+  .lviews{gap:0;overflow-x:auto;scrollbar-width:none}.lviews button{padding:6px;font-size:.9rem;gap:4px;flex:1 0 auto}
+}
