@@ -220,7 +220,7 @@
 
   /* =================== RESEÑAS =================== */
   async function viewResenas() {
-    $("#view").innerHTML = `<h1 class="ph1">Reseñas</h1><p class="muted">Se publican solas apenas las deja quien recibió su pedido (en la lista de la web aparecen las que tienen texto o foto). Revisalas después: marcalas como revisadas u ocultá las que no correspondan.</p><p class="muted">Para elegir cuáles se ven primero en la web, poneles un número en <b>Orden</b> (1 = primera). Las que quedan vacías van después, de la más nueva a la más vieja.</p><div id="rvList" class="pgrid" style="margin-top:18px"><p class="muted">Cargando…</p></div>`;
+    $("#view").innerHTML = `<h1 class="ph1">Reseñas</h1><p class="muted">Se publican solas apenas las deja quien recibió su pedido (en la lista de la web aparecen las que tienen texto o foto). Revisalas después: marcalas como revisadas u ocultá las que no correspondan. Acá las ves siempre de la más nueva a la más vieja.</p><p class="muted">Para elegir cuáles se ven primero en la web, poneles un número en <b>Orden</b> (1 = primera). Las que quedan vacías van después, por fecha. Ese número no cambia el orden de esta lista.</p><div id="rvList" class="pgrid" style="margin-top:18px"><p class="muted">Cargando…</p></div>`;
     try {
       const l = await API.listReviews(); P.reviews = l; contarResenas();
       $("#rvList").innerHTML = l.length ? l.map((r) => `<article class="pcard rvc ${r.estado}" data-rid="${r.id}">
@@ -242,7 +242,7 @@
     const inp = e.target.closest("[data-rvord]"); if (!inp) return;
     const id = inp.closest("[data-rid]").dataset.rid, v = Math.round(+inp.value || 0), orden = v >= 1 ? Math.min(999, v) : null;
     inp.disabled = true;
-    try { await API.setReviewOrden(id, orden); toast(orden ? `Va en el lugar ${orden}` : "Sin orden: va por fecha"); viewResenas(); } catch (err) { toast(err.message); inp.disabled = false; }
+    try { await API.setReviewOrden(id, orden); toast(orden ? `En la web va en el lugar ${orden}` : "Sin orden: en la web va por fecha"); viewResenas(); } catch (err) { toast(err.message); inp.disabled = false; }
   });
   async function refreshOrders(notify) {
     try {
