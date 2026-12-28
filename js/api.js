@@ -112,6 +112,12 @@
   }
   function dbSave(db) { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { throw new Error("El navegador no tiene más espacio (modo demo). Probá con fotos más livianas."); } }
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+  // panel: de qué compra es cada reseña (pedido web o comanda del Local) y qué productos llevó
+  const conCompra = ({ pedido, comanda, ...r }) => {
+    const c = pedido || comanda, por = {};
+    ((c && c.items) || []).filter((i) => !["envio", "premio", "maquinita", "gift", "codigo"].includes(i.id)).forEach((i) => (por[i.nombre] = (por[i.nombre] || 0) + (i.qty || 1)));
+    return { ...r, compra: c ? { donde: pedido ? "web" : "local", ref: pedido ? pedido.code : `comanda #${comanda.numero}`, productos: Object.entries(por).map(([nombre, qty]) => ({ nombre, qty })) } : null };
+  };
   // reseñas en la web: primero las que tienen número de orden (Panel → Reseñas), después de la más nueva a la más vieja (igual que la base)
   const ordenRv = (l) => l.slice().sort((a, b) => (a.orden || 1e9) - (b.orden || 1e9) || String(b.created_at).localeCompare(String(a.created_at)));
 
@@ -631,7 +637,7 @@
         items: ok.filter((r) => r.texto || r.foto).slice(0, 12).map((r) => { const o = dbLoad().orders.find((x) => x.id === r.order_id) || { items: [] };
           return { nombre: nom(r.nombre), rating: r.rating, texto: r.texto, foto: r.foto, instagram: r.instagram, fecha: r.created_at, pedido: [...new Set(o.items.filter((i) => !["envio", "premio", "maquinita", "gift", "codigo"].includes(i.id)).map((i) => i.nombre))] }; }) };
     },
-    async listReviews() { return (dbLoad().reviews || []).slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 500); },
+    async listReviews() { const db = dbLoad(); return (db.reviews || []).slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 500).map((r) => conCompra({ ...r, pedido: db.orders.find((o) => o.id === r.order_id) })); },
     async setReviewOrden(id, orden) { const db = dbLoad(), r = (db.reviews || []).find((x) => x.id === id); if (r) { r.orden = orden || null; dbSave(db); } },
     async createGiftcard({ diseno, monto, de, para, mensaje, phone }) {
       const db = dbLoad(), ph = normPhone(phone), cfg = db.settings.giftcards || {}; db.giftcards = db.giftcards || [];
@@ -939,7 +945,7 @@
     async pollResults(poll) { const { data, error } = await sb.rpc("poll_results", { p_poll: poll }); fail(error); return data; },
     async castVote(poll, opcion, phone) { const { data, error } = await sb.rpc("cast_vote", { p_poll: poll, p_opcion: opcion, p_phone: phone }); fail(error); return data; },
     // panel: siempre por fecha, de la más nueva a la más vieja (el número de orden solo manda en la web)
-    async listReviews() { const { data, error } = await sb.from("reviews").select("*").order("created_at", { ascending: false }).limit(500); fail(error); return data; },
+    async listReviews() { const { data, error } = await sb.from("reviews").select("*, pedido:orders!reviews_order_id_fkey(code,items), comanda:comandas!reviews_comanda_id_fkey(numero,items)").order("created_at", { ascending: false }).limit(500); fail(error); return data.map(conCompra); },
     async setReviewOrden(id, orden) { const { error } = await sb.from("reviews").update({ orden: orden || null }).eq("id", id); fail(error); },
     async setReviewEstado(id, estado) { const { error } = await sb.from("reviews").update({ estado, revisada: true }).eq("id", id); fail(error); },
     async addStamps(phone, nombre, delta, motivo) { const { data, error } = await sb.rpc("add_stamps", { p_phone: phone, p_nombre: nombre || null, p_delta: delta, p_motivo: motivo || null }); fail(error); return data; },
