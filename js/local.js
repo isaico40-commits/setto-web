@@ -66,7 +66,7 @@
     socios: [], prods: [], pers: {}, comandas: [], lprods: [], falta062: false, editCats: false, lcats: null,
     cat: ls.get("setto-local-cat", "sets"),
     ticket: ls.get("setto-local-ticket", []), // borrador: sobrevive a un refresco sin querer
-    nombre: "", nota: "", desc: 0, verDesc: false,
+    nombre: "", nota: "", desc: 0, descPct: 0, descModo: "pct", verDesc: false, // descuento a mano: descModo "pct" usa descPct (%), "monto" usa desc ($)
     cod: null, // código de descuento: { code, phone, verTel, monto, titulo, error, loading, key }
     tel: "", card: null, wa: false, falta065: false, // Club: celular de la comanda que se está tickeando y su tarjeta
     sending: false, vistas: new Set(), club: {},
@@ -112,7 +112,14 @@
   };
   const subtotal = () => S.ticket.reduce((a, l) => a + precioLinea(l) * l.qty, 0);
   const codMonto = () => (S.cod && !S.cod.error && !S.cod.loading ? Number(S.cod.monto) || 0 : 0);
-  const total = () => Math.max(0, subtotal() - codMonto() - (S.desc || 0));
+  // descuento a mano, siempre en pesos (así lo guarda la base). El % va sobre el total con el código ya restado y redondea a $10, como los códigos
+  const PCTS = [5, 10, 15, 20];
+  const descuento = () => {
+    const base = Math.max(0, subtotal() - codMonto());
+    return Math.min(base, S.descModo === "pct" ? (S.descPct >= 100 ? base : Math.round((base * S.descPct) / 1000) * 10) : S.desc);
+  };
+  const sinDescuento = () => { S.desc = 0; S.descPct = 0; S.descModo = "pct"; S.verDesc = false; };
+  const total = () => Math.max(0, subtotal() - codMonto() - descuento());
   const unidades = () => S.ticket.reduce((a, l) => a + l.qty, 0);
   const keyDe = (l) => [l.id, l.tipo === "libre" ? l.nombre + "·" + l.precio : "", l.size || "", l.leche || "", (l.sin || []).join(","), l.bebida || "", (l.mochis || []).join(","), l.nota || ""].join("|");
 
@@ -447,7 +454,6 @@
       K.loading = false;
       if (r.error) { K.error = r.error; if (r.personal) K.verTel = true; }
       else { K.ok = true; K.error = ""; K.code = r.code; K.titulo = r.titulo; K.monto = Number(r.monto) || 0; K.phone = r.phone || K.phone || ""; }
-      const max = Math.max(0, subtotal() - codMonto()); if (S.desc > max) S.desc = max;
     } catch (e) { if (S.cod !== K) return; K.loading = false; K.error = /local_codigo_ver/.test(e.message || "") ? "Falta correr la migración 077 en Supabase" : e.message; }
     redrawTicket();
   }
@@ -471,6 +477,25 @@
       ${S.lcats ? `<button class="linkbtn" data-kreset>Volver a las categorías de siempre</button>` : ""}`);
   }
   const slug = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "cat";
+  /* ---------- descuento a mano: en % (sobre el total) o en pesos ---------- */
+  function descHtml() {
+    if (!S.verDesc) return `<button class="linkbtn" data-desc>+ Descuento</button>`;
+    const pct = S.descModo === "pct";
+    return `<div class="tk-desc"><div class="tk-dr"><label for="tkDesc">Descuento</label>
+        <span class="tk-dm" role="group" aria-label="Tipo de descuento"><button data-dmodo="pct" aria-pressed="${pct}" aria-label="En porcentaje">%</button><button data-dmodo="monto" aria-pressed="${!pct}" aria-label="En pesos">$</button></span>
+        <input class="inp num" id="tkDesc" inputmode="numeric" autocomplete="off" maxlength="${pct ? 3 : 9}" value="${(pct ? S.descPct : S.desc) || ""}" placeholder="0"><b class="num" id="tkDescM">${descTxt()}</b><button class="linkbtn" data-nodesc>Quitar</button></div>
+      ${pct ? `<div class="tk-dp">${PCTS.map((v) => `<button data-dpct="${v}" aria-pressed="${S.descPct === v}">${v}%</button>`).join("")}</div>` : ""}</div>`;
+  }
+  const descTxt = () => (S.descModo === "pct" && descuento() ? "−" + money(descuento()) : "");
+  const totHtml = () => `${descuento() || codMonto() ? `<span>Subtotal <s class="num">${money(subtotal())}</s></span>` : ""}<span>Total</span><b class="num">${money(total())}</b>`;
+  // al escribir se actualiza solo lo de alrededor, así el teclado no pierde el foco
+  function descRefresh() {
+    const m = $("#tkDescM"); if (m) m.textContent = descTxt();
+    document.querySelectorAll("[data-dpct]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.dpct === S.descPct)));
+    const tt = $(".tk-tot"); if (tt) tt.innerHTML = totHtml();
+    const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`;
+    const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml();
+  }
   function ticketHtml() {
     const n = (S.comandas.filter((c) => c.dia === hoy()).reduce((a, c) => Math.max(a, c.numero), 0) || 0) + 1;
     if (!S.ticket.length) return `<div class="tk-h"><h2>Comanda <span class="num">#${n}</span></h2><button class="x tk-x" data-tkclose aria-label="Cerrar">✕</button></div><div class="tk-empty"><img src="img/mochito-cup.png" alt=""><p>Tocá un producto para empezar.</p><small>Los mochis se suman directo. Las bebidas abren sus opciones.</small></div>`;
@@ -483,8 +508,8 @@
         <div class="tk-in"><input class="inp" id="tkNombre" placeholder="Nombre (opcional)" maxlength="40" value="${esc(S.nombre)}" autocomplete="off"><input class="inp" id="tkNota" placeholder="Nota del pedido" maxlength="200" value="${esc(S.nota)}" autocomplete="off"></div>
         <div class="tk-club"><input class="inp" id="tkTel" type="tel" inputmode="tel" placeholder="Celular · Setto Club (opcional)" maxlength="20" value="${esc(S.tel)}" autocomplete="off"><div id="tkCard">${clubHtml()}</div></div>
         ${codHtml()}
-        ${S.verDesc ? `<label class="tk-desc">Descuento $<input class="inp num" id="tkDesc" inputmode="numeric" value="${S.desc || ""}" placeholder="0"><button class="linkbtn" data-nodesc>Quitar</button></label>` : `<button class="linkbtn" data-desc>+ Descuento</button>`}
-        <div class="tk-tot">${S.desc || codMonto() ? `<span>Subtotal <s class="num">${money(subtotal())}</s></span>` : ""}<span>Total</span><b class="num" id="tkTotal">${money(total())}</b></div>
+        ${descHtml()}
+        <div class="tk-tot">${totHtml()}</div>
         <div class="tk-acts"><button class="btn solid big" data-cobrar ${S.sending ? "disabled" : ""}>Cobrar <span class="num">${money(total())}</span></button>
         <button class="btn" data-sincobrar ${S.sending ? "disabled" : ""}>Guardar sin cobrar</button></div>
       </div>`;
@@ -559,7 +584,7 @@
     if (S.card && S.card.phone === phone) {
       S.card = Object.assign({}, S.card, { sellos: r.data.sellos, canjes: r.data.canjes });
       // si el premio va en esta comanda, queda a mano el descuento
-      if (S.ticket.length && !S.verDesc) { S.verDesc = true; redrawTicket(); toast("Premio canjeado. Si va en esta comanda, cargalo como descuento"); }
+      if (S.ticket.length && !S.verDesc) { S.verDesc = true; S.descModo = "monto"; redrawTicket(); toast("Premio canjeado. Si va en esta comanda, cargalo como descuento"); }
       const c = $("#tkCard"); if (c) c.innerHTML = clubHtml();
     }
   }
@@ -845,14 +870,14 @@
     const partes = pago && C && C.div ? divPartes() : null, pcon = pago && C && aCobrarEfe() > 0 && con != null ? con : null;
     S.sending = true; redrawTicket(); if (C) drawCobro();
     try {
-      let c = fail(await sb.rpc(partes ? "local_crear_dividido" : "local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: S.desc || 0, ...(partes ? { p_pagos: partes } : { p_pago: pago || null }), p_paga_con: pcon, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || (telOk(S.tel) ? S.tel : null) } : {}) }));
+      let c = fail(await sb.rpc(partes ? "local_crear_dividido" : "local_crear", { p_items: lineasParaBase(), p_nombre: S.nombre.trim() || null, p_nota: S.nota.trim() || null, p_descuento: descuento(), ...(partes ? { p_pagos: partes } : { p_pago: pago || null }), p_paga_con: pcon, p_quien: S.me, ...(S.cod && S.cod.ok && !S.cod.error ? { p_codigo: S.cod.code, p_phone: S.cod.phone || (telOk(S.tel) ? S.tel : null) } : {}) }));
       if (pago && !partes) ls.set("setto-local-pago", pago);
       const fact = C ? C.facturar : arcaDef();
       if (pago && arcaOn() && c.facturar != null && c.facturar !== fact) { try { c = fail(await sb.rpc("local_facturar", { p_id: c.id, p_facturar: fact })); } catch (_) {} }
       // Club: la comanda ya salió; si falla el sello, no se frena nada y se puede sumar después desde "Hoy"
       let club = null, clubErr = "";
       if (telOk(S.tel) && !S.falta065) { try { club = await anotarClub(c, S.tel, S.wa); c = club.comanda; } catch (err) { clubErr = err.message; } }
-      S.ticket = []; S.nombre = ""; S.nota = ""; S.desc = 0; S.verDesc = false; S.tel = ""; S.card = null; S.wa = false; S.cod = null; guardarTicket();
+      S.ticket = []; S.nombre = ""; S.nota = ""; sinDescuento(); S.tel = ""; S.card = null; S.wa = false; S.cod = null; guardarTicket();
       S.comandas = [c, ...S.comandas.filter((x) => x.id !== c.id)];
       closeSheet(); document.body.classList.remove("tk-on");
       S.sending = false; render();
@@ -1591,7 +1616,7 @@
     else if (t.id === "tkCod" && S.cod) { S.cod.code = t.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""); if (t.value !== S.cod.code) t.value = S.cod.code; }
     else if (t.id === "tkCodTel" && S.cod) S.cod.phone = t.value;
     else if (t.id === "tkTel") { const antes = telDig(S.tel); S.tel = t.value; if (telDig(S.tel) !== antes) { S.wa = false; buscarTarjeta(); } }
-    else if (t.id === "tkDesc") { const v = parseMoney(t.value); S.desc = isNaN(v) ? 0 : Math.min(v, Math.max(0, subtotal() - codMonto())); const tt = $("#tkTotal"); if (tt) tt.textContent = money(total()); const cb = $("[data-cobrar]"); if (cb) cb.innerHTML = `Cobrar <span class="num">${money(total())}</span>`; const kc = $("#tkCard"); if (kc && S.card) kc.innerHTML = clubHtml(); }
+    else if (t.id === "tkDesc") { const v = parseMoney(t.value) || 0; if (S.descModo === "pct") { S.descPct = Math.min(100, v); if (v > 100) t.value = 100; } else S.desc = v; descRefresh(); }
     else if (t.dataset && t.dataset.kname != null && K) { const c = K.cats[+t.dataset.kname]; if (c) c.nombre = t.value; }
     else if (R && R.items.length && ["rq", "rt", "rp"].some((k) => t.dataset[k] != null)) { const k = ["rq", "rt", "rp"].find((y) => t.dataset[y] != null), x = R.items[+t.dataset[k]], v = parseMoney(t.value) || 0; x[{ rq: "quedan", rt: "trajo", rp: "precio" }[k]] = k === "rp" ? v : Math.min(v, 999); repoRefresh(); }
     else if (t.id === "nTel") clubNuevoBuscar();
@@ -1740,12 +1765,14 @@
     if (d.clubok !== undefined) return clubNuevoGuardar(b);
     if (d.edit) { const l = S.ticket[+d.edit]; if (l && l.tipo) return abrirLibre(+d.edit, null); const p = l && find(l.id); if (p) abrirOpciones(p, +d.edit); return; }
     if (d.q) { const [i, n] = d.q.split(":").map(Number); const l = S.ticket[i]; if (!l) return; l.qty += n; if (l.qty <= 0) S.ticket.splice(i, 1); else l.qty = Math.min(50, l.qty); guardarTicket(); return redrawTicket(); }
-    if (d.tkclear !== undefined) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Vaciar? Tocá de nuevo"; return; } S.ticket = []; S.desc = 0; S.verDesc = false; S.cod = null; S.nombre = ""; S.nota = ""; guardarTicket(); return redrawTicket(); }
+    if (d.tkclear !== undefined) { if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "¿Vaciar? Tocá de nuevo"; return; } S.ticket = []; sinDescuento(); S.cod = null; S.nombre = ""; S.nota = ""; guardarTicket(); return redrawTicket(); }
     if (d.cod !== undefined) { S.cod = { code: "", phone: "", verTel: false }; redrawTicket(); const i = $("#tkCod"); if (i) i.focus(); return; }
     if (d.nocod !== undefined) { S.cod = null; return redrawTicket(); }
     if (d.codok !== undefined) { if (!S.cod || !S.cod.code) { const i = $("#tkCod"); if (i) i.focus(); return; } return verCodigo(); }
     if (d.desc !== undefined) { S.verDesc = true; redrawTicket(); const i = $("#tkDesc"); if (i) i.focus(); return; }
-    if (d.nodesc !== undefined) { S.verDesc = false; S.desc = 0; return redrawTicket(); }
+    if (d.nodesc !== undefined) { sinDescuento(); return redrawTicket(); }
+    if (d.dmodo) { S.descModo = d.dmodo; redrawTicket(); const i = $("#tkDesc"); if (i) i.focus(); return; }
+    if (d.dpct) { S.descPct = S.descPct === +d.dpct ? 0 : +d.dpct; return redrawTicket(); }
     if (d.tkopen !== undefined) { document.body.classList.add("tk-on"); return; }
     if (d.tkclose !== undefined) { document.body.classList.remove("tk-on"); return; }
     if ((d.cobrar !== undefined || d.sincobrar !== undefined) && S.cod && (!S.cod.ok || S.cod.error || S.cod.loading)) { toast(S.cod.loading ? "Esperá, estoy revisando el código" : "Aplicá o quitá el código antes de seguir"); return; }
