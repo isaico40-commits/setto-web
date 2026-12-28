@@ -229,6 +229,7 @@
           <p style="margin:6px 0">${r.texto ? esc(r.texto) : '<i class="muted">Sin texto (solo puntaje)</i>'}</p>
           ${r.instagram ? `<a class="linkbtn" href="https://instagram.com/${encodeURIComponent(r.instagram)}" target="_blank" rel="noopener">@${esc(r.instagram)}</a>` : ""}
           <div class="who2"><b>${esc(r.nombre)}</b><span class="num">${esc(pretty(r.phone))}</span></div>
+          ${r.compra ? `<div class="rvcompra"><small>${r.compra.donde === "web" ? "Compró en la web" : "Compró en el local"} · ${esc(r.compra.ref)}</small><div>${r.compra.productos.map((p) => `<span>${p.qty > 1 ? `${p.qty} × ` : ""}${esc(p.nombre)}</span>`).join("")}</div></div>` : ""}
           <div class="acts">${r.estado === "oculta" ? '<button class="btn" data-rv="aprobada">Volver a publicar</button>' : !r.revisada ? '<button class="btn solid" data-rv="aprobada">Revisada</button>' : ""}${r.estado !== "oculta" ? '<button class="linkbtn warn" data-rv="oculta">Ocultar</button>' : ""}<label class="rvord">Orden<input class="inp" type="number" inputmode="numeric" min="1" max="999" placeholder="—" value="${r.orden || ""}" data-rvord aria-label="Orden de la reseña de ${esc(r.nombre)}"></label></div></article>`).join("") : '<p class="muted">Todavía no hay reseñas.</p>';
     } catch (e) { $("#rvList").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
   }
