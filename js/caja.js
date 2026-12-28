@@ -173,10 +173,14 @@
     } catch (e) { S.stockRows = S.stockRows || []; S.stockLid = S.stockLid || {}; S.ins = S.ins || []; S.insMap = S.insMap || {}; S.insPre = S.insPre || {}; S.insErr = "No pude leer los insumos de Costos: " + e.message; }
     // carta (para elegir qué se vendió) y qué producto de stock es cada mochi; si falla, la entrada se carga como antes
     try {
-      const [p, l] = await Promise.all([
-        sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_mochi,promo_cant,activo,orden").order("orden"),
+      const [p, l, rc, lp] = await Promise.all([
+        sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_mochi,promo_cant,activo,orden,antes").order("orden"),
         sb.from("caja_stock_items").select("id,product_id").not("product_id", "is", null).eq("activo", true),
+        sb.from("costo_recetas").select("product_id").eq("tipo", "producto").eq("activo", true),
+        sb.from("local_productos").select("id,precio,stock,receta_id,created_at").eq("activo", true).order("created_at"),
       ]);
+      S.conRec = rc.error ? null : new Set(rc.data.map((x) => x.product_id)); // qué mochis tienen receta
+      S.boton = {}; (lp.data || []).forEach((x) => { const s = x.stock || []; if (!x.receta_id && s.length === 1 && Number(s[0].qty) === 1 && !S.boton[s[0].item]) S.boton[s[0].item] = x; }); // botón propio en el Local
       S.prods = fail(p); S.stockDe = {}; fail(l).forEach((x) => (S.stockDe[x.product_id] = x.id));
     } catch (_) { S.prods = S.prods || []; S.stockDe = S.stockDe || {}; }
     try { const { count } = await sb.from("orders").select("id", { count: "exact", head: true }).eq("status", "pendiente"); S.pend = count || 0; } catch (_) { S.pend = 0; }
@@ -560,7 +564,7 @@
   const needMe = () => { if (!S.me) { whoSheet(); toast("Primero elegí quién sos"); return false; } return true; };
   /* Recetas, precios y costos (js/caja-costos.js): sus pestañas se reparten en las secciones del menú */
   const costos = window.CajaCostos ? window.CajaCostos({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, me: () => S.me, view: () => S.view,
-    nav: () => drawNav(), compra: true, cambio: () => { if (S.view !== "costos") softReload(); }, stockHTML: (id) => stockDeHTML(id) }) : null;
+    nav: () => drawNav(), compra: true, mochi: (pid) => mochiSheet(pid ? (S.stockDe || {})[pid] : null), esMochi: (pid) => !!(S.stockDe || {})[pid], cambio: () => { if (S.view !== "costos") softReload(); }, stockHTML: (id) => stockDeHTML(id) }) : null;
   /* Cargar compra (js/caja-compra.js): gasto + precio + stock + lista, todo en una */
   const compra = window.CajaCompra ? window.CajaCompra({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, S, fmt, parseMoney, hoy, me: () => S.me,
     qty: (n, u) => qty(n, u), norm: (t) => stNorm(t), lugKey: (t) => lugKey(t), lugares: () => lugares(), stockDe: (item) => insId({ id: item }),
@@ -1084,13 +1088,21 @@
     const l = faltantes(); if (!l.length) return "";
     return `<div class="stfalta"><b>Para reponer</b><div class="chips">${l.map((i) => { const h = i.cafe + i.produ; return `<button type="button" class="chip${h <= 0 ? " no" : ""}" data-sver="${i.id}">${esc(nomDe(i))} <small>${h <= 0 ? "no queda" : sfmt(i, h)}</small></button>`; }).join("")}</div></div>`;
   };
+  const prodDeStock = (id) => (S.prods || []).find((p) => (S.stockDe || {})[p.id] === id);
+  // dónde se vende y si le falta la receta: es el mismo mochi en Recetas, el Local y la web
+  function mochiLinea(i) {
+    const p = prodDeStock(i.id); if (!p) return "";
+    const donde = p.activo ? "Web y Local" : S.boton[i.id] ? "Solo en el Local" : "No está a la venta";
+    return `<span class="mchl"><span>${donde}${(p.activo || S.boton[i.id]) && p.precio > 0 ? ` · ${fmt(p.precio)}` : ""}</span>${S.conRec && costos ? (S.conRec.has(p.id) ? `<button class="linkbtn" data-mreceta="${esc(p.id)}">Receta</button>` : `<button class="linkbtn warn" data-mreceta="${esc(p.id)}">Falta la receta</button>`) : ""}</span>`;
+  }
   function cardMochi(i) {
     const low = poco(i), rv = (S.reservas || {})[i.id];
     return `<div class="sitem ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(i.nombre)}</b>${priDe(i)}<button data-smas="${i.id}">Más</button></div>
       <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${i.cafe + i.produ}</b></span>
         <span class="stp"><button data-sq="${i.id}|cafe|-1" aria-label="Restar uno">−</button><button class="p" data-sq="${i.id}|cafe|1" aria-label="Sumar uno">+</button></span></div></div>
+      ${mochiLinea(i)}
       ${merma && S.mostr && i.cafe + i.produ > 0 ? (() => { const t = i.cafe + i.produ, m = Math.min(t, S.mostr[i.id] || 0); return `<span class="wm-stk"><span><b>${m}</b> en mostrador · <b>${t - m}</b> congelado${t - m === 1 ? "" : "s"}</span><button class="linkbtn" data-wm="tab" data-v="most">Mover</button></span>`; })() : ""}
-      ${rv ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""}
+      ${rv && enCarta(i) ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""}
       ${i.actualizado ? `<span class="hintp">Último cambio ${cuando(i.actualizado)}</span>` : ""}</div>`;
   }
   function cardInsumo(i) {
@@ -1143,7 +1155,7 @@
       $("#stBody").innerHTML = `${tabs}
       <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes o corregir, tocá <b>Más</b>.</p>
       <div class="stk">${items.map(cardMochi).join("") || stVacio("No hay productos en el stock.")}</div>
-      <div class="toolsrow">${merma ? `<button class="ghost" data-wm="nueva">Anotar merma</button>` : ""}<button class="ghost" data-snew>+ Agregar producto</button><button class="ghost" data-shist>Ver últimos cambios</button><a class="ghost" href="panel.html#ajustes/stock_web">Cómo se ve en la web →</a></div>`;
+      <div class="toolsrow">${merma ? `<button class="ghost" data-wm="nueva">Anotar merma</button>` : ""}<button class="ghost" data-snew>+ Nuevo mochi</button><button class="ghost" data-shist>Ver últimos cambios</button><a class="ghost" href="panel.html#ajustes/stock_web">Cómo se ve en la web →</a></div>`;
       return;
     }
     const pend = pendientesDe(cat), nom = cat === "desc" ? "descartable" : "materia prima", noms = cat === "desc" ? "descartables" : "materias primas";
@@ -1255,7 +1267,7 @@
         ${f2}<label class="fl"><span>${A.acc === "contar" ? "Hay" : "Cantidad"}</span><input id="sCant" type="number" inputmode="decimal" min="0" step="${ins ? "any" : "1"}" value="${A.cant ?? ""}" placeholder="0"></label>
         ${ins ? uSeg(ins, A.u) : ""}
         <p class="err" id="serr" hidden></p><button class="btn solid big" type="submit">Guardar</button>
-        <div class="toolsrow">${ins && compra ? `<button type="button" class="ghost" data-compra="${ins.id}">Cargar compra</button><button type="button" class="ghost" data-verins="${ins.id}">Precio e historial</button>` : ""}<button type="button" class="ghost" data-sedit="${it.id}">${ins ? "Nombre, paquete y aviso de reponer" : "Nombre y alerta de poco stock"}</button></div></form>`;
+        <div class="toolsrow">${ins && compra ? `<button type="button" class="ghost" data-compra="${ins.id}">Cargar compra</button><button type="button" class="ghost" data-verins="${ins.id}">Precio e historial</button>` : ""}<button type="button" class="ghost" data-sedit="${it.id}">${ins ? "Nombre, paquete y aviso de reponer" : "Nombre, precio y dónde se vende"}</button></div></form>`;
     };
     openSheet("", draw);
     const sh = $("#sheet");
@@ -1357,29 +1369,44 @@
       } catch (err) { er.textContent = err.message; er.hidden = false; }
     };
   }
-  async function stockItemSheet(id) {
+  function stockItemSheet(id) {
     if (id ? insDe(S.stock.find((x) => x.id === id) || {}) : S.stab !== "mochi") return insumoStockSheet(id);
-    const it = id ? S.stock.find((x) => x.id === id) : { nombre: "", unidad: "unidades", minimo: 0 };
-    // vínculo con la web: el stock de este ítem es el que ve la web para ese mochi (también los del Especial)
-    let prods = [], links = [];
-    try { [prods, links] = (await Promise.all([sb.from("products").select("id,nombre,categoria,formato,activo").in("categoria", ["mochi", "especial"]).order("orden"), sb.from("caja_stock_items").select("id,product_id").not("product_id", "is", null)])).map(fail); } catch (_) {}
-    const mio = (links.find((l) => l.id === id) || {}).product_id || "", usados = links.filter((l) => l.id !== id).map((l) => l.product_id);
-    const webOpts = prods.filter((p) => (p.categoria === "mochi" || (p.formato || "mochi") === "mochi") && (p.id === mio || !usados.includes(p.id)))
-      .map((p) => `<option value="${esc(p.id)}" ${p.id === mio ? "selected" : ""}>${esc((p.categoria === "especial" ? "Especial · " : "Mochi ") + p.nombre)}${p.activo === false ? " (oculto)" : ""}</option>`).join("");
-    openSheet(`<div class="sh"><h3>${id ? "Editar producto" : "Nuevo producto"}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <form class="form" id="sif"><label class="fl"><span>Nombre</span><input id="siN" value="${esc(it.nombre)}" required maxlength="60" placeholder="Ej: Mochi Lemon pie"></label>
-      ${prods.length ? `<label class="fl"><span>Producto de la web</span><select id="siP"><option value="">— Ninguno (solo stock interno)</option>${webOpts}</select></label>
-      <p class="hintp">Si lo vinculás, la web muestra "Quedan N" / "¡Últimos!" con este stock y no deja pedir más de lo que hay.</p>` : ""}
-      <label class="fl"><span>Avisar cuando queden (total) o menos</span><input id="siM" type="number" min="0" value="${it.minimo || 0}"></label>
-      <p class="hintp">0 = sin aviso.</p><p class="err" id="sierr" hidden></p>
+    return mochiSheet(id);
+  }
+  /* Ficha única del mochi (migración 096): el nombre y el precio son los mismos en Stock, Recetas, el Local y la web */
+  function mochiSheet(id) {
+    if (!needMe()) return;
+    const it = id ? S.stock.find((x) => x.id === id) : null; if (id && !it) return toast("Ese mochi no está en el stock");
+    const p = it ? prodDeStock(id) : null, mochi = !it || (p && p.categoria === "mochi"), web = !!(p && p.activo), promo = !!(p && p.antes != null);
+    const base = p ? p.precio : ((S.prods || []).find((x) => x.categoria === "mochi" && x.activo && x.precio > 0) || {}).precio || "";
+    const rec = p && S.conRec ? S.conRec.has(p.id) : null;
+    openSheet(`<div class="sh"><h3>${it ? esc(it.nombre) : "Nuevo mochi"}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
+      <form class="form" id="sif">
+      <label class="fl"><span>${mochi ? "Sabor" : "Nombre"}</span><input id="siN" value="${esc(it ? (mochi ? it.nombre.replace(/^mochi\s+/i, "") : it.nombre) : "")}" required maxlength="50" autocomplete="off" placeholder="Ej: Lemon pie"></label>
+      ${mochi ? `<label class="fl"><span>Precio</span><input id="siPr" inputmode="numeric" autocomplete="off" value="${base}" placeholder="$" ${promo ? "readonly" : ""}></label>
+      ${promo ? `<p class="hintp">Está en promo en la web. El precio se cambia en <a href="panel.html#carta">Panel → Carta</a>.</p>` : ""}` : ""}
+      <label class="fl"><span>Avisar cuando queden</span><input id="siM" type="number" inputmode="numeric" min="0" value="${it && it.minimo ? it.minimo : ""}" placeholder="${web ? "Vacío = 2" : "Vacío = sin aviso"}"></label>
+      ${mochi ? `<div class="mchf">
+        <div><span><b>Local</b><small>${web ? "Se vende: está publicado en la web" : "Aparece para tocar en las comandas"}</small></span>${web ? `<em>Sí</em>` : `<label class="mchk"><input type="checkbox" id="siL" ${it && S.boton[id] || !it ? "checked" : ""}><span>Se vende</span></label>`}</div>
+        <div><span><b>Web</b><small>${web ? "Publicado" : "Oculto. Se publica con foto desde el Panel"}</small></span>${it ? `<a class="linkbtn" href="panel.html#carta">Ir a la carta</a>` : ""}</div>
+        <div><span><b>Receta</b><small>${!it ? "Se carga después de guardar" : rec ? "Cargada: da el costo y descuenta los ingredientes" : "Falta: sin ella no hay costo ni bajan los ingredientes"}</small></span>${it && p && costos ? `<button type="button" class="linkbtn" data-mreceta="${esc(p.id)}">${rec ? "Ver" : "Cargar"}</button>` : ""}</div>
+      </div>
+      ${it ? `<p class="hintp">El nombre y el precio cambian también en Recetas, el Local y la web.</p>` : ""}` : ""}
+      <p class="err" id="sierr" hidden></p>
       <button class="btn solid big" type="submit">Guardar</button>
-      ${id ? `<button type="button" class="btn danger" data-sarch="${id}">Ocultar del stock</button>` : ""}</form>`, (sh) => {
+      ${it ? `<button type="button" class="btn danger" data-sarch="${id}">Ocultar del stock</button>` : ""}</form>`, (sh) => {
       sh.onsubmit = async (e) => {
         e.preventDefault();
-        const row = { nombre: sh.querySelector("#siN").value.trim(), minimo: Math.max(0, parseInt(sh.querySelector("#siM").value, 10) || 0) };
-        const sp = sh.querySelector("#siP"); if (sp) row.product_id = sp.value || null;
-        try { if (id) fail(await sb.from("caja_stock_items").update(row).eq("id", id)); else fail(await sb.from("caja_stock_items").insert(Object.assign(row, { orden: S.stock.length + 1 }))); closeSheet(); toast("Guardado"); await loadAll(); render(); }
-        catch (err) { const r = sh.querySelector("#sierr"); r.textContent = /duplicate/.test(err.message) ? "Ya existe un producto con ese nombre" : err.message; r.hidden = false; }
+        const er = sh.querySelector("#sierr"), b = sh.querySelector("[type=submit]"), pr = sh.querySelector("#siPr"), lo = sh.querySelector("#siL"); er.hidden = true;
+        const d = { nombre: sh.querySelector("#siN").value, minimo: Math.max(0, parseInt(sh.querySelector("#siM").value, 10) || 0) };
+        if (pr && !promo) { d.precio = Math.round(parseMoney(pr.value)); if (!(d.precio >= 1)) { er.textContent = "Poné el precio"; er.hidden = false; return pr.focus(); } }
+        if (lo) d.local = lo.checked;
+        b.disabled = true;
+        try {
+          const r = fail(await sb.rpc("mochi_guardar", { p_item: id || null, p_datos: d, p_por: S.me }));
+          if (costos) costos.invalidar(); if (dash) dash.invalidar();
+          closeSheet(); toast(it ? "Guardado" : `${r.nombre} ya está en Stock y en Recetas`); await loadAll(); render();
+        } catch (err) { er.textContent = /duplicate/.test(err.message) ? "Ya existe un mochi con ese nombre" : err.message; er.hidden = false; b.disabled = false; }
       };
     });
   }
@@ -1608,8 +1635,9 @@
     if (d.sq) { const [i, l, n] = d.sq.split("|"); return stockQuick(i, l, +n); }
     if (d.smas) return stockMas(d.smas);
     if (d.snew !== undefined) return stockItemSheet(null);
+    if (d.mreceta) { closeSheet(); costos.abrirReceta(d.mreceta); return go("costos"); }
     if (d.sedit) { closeSheet(); return stockItemSheet(d.sedit); }
-    if (d.sarch) { try { fail(await sb.from("caja_stock_items").update({ activo: false }).eq("id", d.sarch)); closeSheet(); await loadAll(); render(); toast("Oculto del stock"); } catch (err) { toast(err.message); } return; }
+    if (d.sarch) { try { fail(await sb.from("caja_stock_items").update({ activo: false }).eq("id", d.sarch)); if (costos) costos.invalidar(); closeSheet(); await loadAll(); render(); toast("Oculto del stock"); } catch (err) { toast(err.message); } return; }
     if (d.shist !== undefined) { try { await stockHist(); } catch (err) { toast(err.message); } return; }
     if (d.sanul) { if (!needMe()) return; try { fail(await sb.from("caja_stock_mov").update({ estado: "anulado", anulado_por: S.me }).eq("id", d.sanul)); toast("Anulado"); await loadAll(); render(); await stockHist(); } catch (err) { toast(err.message); } return; }
     /* tareas */

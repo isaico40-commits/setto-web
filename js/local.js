@@ -123,6 +123,7 @@
     if (it.p) { const p = it.p; if (esPromo(p)) return "promos"; return { set: "sets", dirty: "dirty", mochi: "mochis" }[fmtP(p)] || "otros"; }
     const n = String(it.x.nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
     if (/^\+/.test(n)) return "extras";
+    if (/^mochis? /.test(n)) return "mochis";
     if (/^licuado/.test(n)) return "licuados";
     if (/^smoothie/.test(n)) return "smoothies";
     if (/^limonada/.test(n)) return "limonadas";
@@ -659,7 +660,12 @@
     if (guardar) {
       const ok = $("[data-lok]"); if (ok) ok.disabled = true;
       try {
-        lp = fail(await sb.rpc("local_producto_guardar", { p_id: L.gestion ? L.lp : null, p_nombre: nombre, p_precio: precio, p_activo: true }));
+        if (mochiNuevo()) {
+          if (!needMe()) { if (ok) ok.disabled = false; return; }
+          lp = fail(await sb.rpc("mochi_guardar", { p_item: null, p_datos: { nombre, precio, local: true }, p_por: S.me })).lp; aviso = `${lp.nombre} guardado. Cargale la receta en la Caja → Recetas`;
+        } else lp = fail(await sb.rpc("local_producto_guardar", { p_id: L.gestion ? L.lp : null, p_nombre: nombre, p_precio: precio, p_activo: true }));
+        // si es un mochi, la base le deja el nombre del mochi: se lee como quedó
+        if ((lp.stock || []).length === 1) { const r = await sb.from("local_productos").select("*").eq("id", lp.id).maybeSingle(); if (r.data) lp = r.data; }
         S.lprods = [...S.lprods.filter((x) => x.id !== lp.id), lp].sort((a, b) => a.orden - b.orden);
       } catch (e) { if (ok) ok.disabled = false; return toast(e.message); }
       const it = { k: "lp:" + lp.id, x: lp };
@@ -737,7 +743,13 @@
     });
     return { c, falta };
   }
+  // "Mochi de X" que no existe todavía: se crea como mochi (stock, receta y Local), no como un producto suelto
+  const mochiClave = (s) => vNorm(s).replace(/\s+/g, " ").replace(/^mochis?( (de )?|$)/, "");
+  const mochiNuevo = () => !!V && V.ok && !V.lp && !V.L.length && !/[+&]| con cafe/.test(vNorm(L.nombre)) && /^mochis? \S/.test(vNorm(L.nombre)) && mochiClave(L.nombre).length > 2 && !mochiYa();
+  const mochiYa = () => (V && V.ok && !V.lp && !V.L.length && /^mochis? \S/.test(vNorm(L.nombre)) && V.ops.find((o) => o.k[0] === "s" && mochiClave(o.n) === mochiClave(L.nombre))) || null;
   function vinPie() {
+    if (mochiNuevo()) return `<p class="vinp">Es un mochi nuevo: se crea también en Stock y en Recetas.</p>`;
+    if (mochiYa()) return `<p class="vinp">Va a bajar del stock de <b>${esc(mochiYa().n)}</b>.</p>`;
     if (!V.L.length) return `<p class="hintp">Sin nada vinculado, venderlo no baja el stock.</p>`;
     const { c, falta } = vinCosto(), pr = parseMoney(L.precio), sin = V.L.filter((l) => { const o = V.ops.find((y) => y.k === l.k); return o && o.st && o.q == null; }).map((l) => l.n);
     return `<p class="vinp">${falta.length ? `Falta la receta o el precio de ${esc(falta.join(", "))} para saber cuánto te cuesta.` : `Te cuesta <b class="num">${money(Math.round(c))}</b>${pr > 0 ? ` · ${pr >= c ? "te quedan" : "perdés"} <b class="num">${money(Math.abs(Math.round(pr - c)))}</b>` : ""}`}</p>
@@ -747,7 +759,7 @@
     const ya = new Set(V.L.map((l) => l.k)), q = vNorm(V.q), libres = V.ops.filter((o) => !ya.has(o.k));
     let l, tit = "";
     if (q) l = libres.filter((o) => q.split(/\s+/).every((w) => vNorm(o.n + " " + o.t).includes(w))).sort((a, b) => vNorm(b.n).startsWith(q) - vNorm(a.n).startsWith(q) || a.o - b.o || a.n.localeCompare(b.n, "es")).slice(0, 12);
-    else if (V.L.length) return ""; else { // todavía sin nada: lo que se parece al nombre del producto
+    else if (V.L.length || mochiNuevo() || mochiYa()) return ""; else { // todavía sin nada: lo que se parece al nombre del producto
       const w = vNorm(L.nombre).split(/[^a-z0-9ñ]+/).filter((x) => x.length > 3), pts = (o) => w.filter((x) => vNorm(o.n).includes(x)).length;
       l = w.length ? libres.map((o) => [pts(o), o]).filter(([n]) => n).sort((a, b) => b[0] - a[0] || a[1].o - b[1].o || a[1].n.length - b[1].n.length).slice(0, 5).map(([, o]) => o) : [];
       if (l.length) tit = `<small class="vint">Por el nombre, puede ser</small>`;
@@ -1589,7 +1601,7 @@
     else if (t.id === "maDir" && MA) MA.dir = t.value;
     else if (t.id === "oNota" && O) O.nota = t.value;
     else if (L && ["lNom", "lPre", "lNota"].includes(t.id)) { L[{ lNom: "nombre", lPre: "precio", lNota: "nota" }[t.id]] = t.value; const tt = $("#lTot"); if (tt) tt.textContent = money((parseMoney(L.precio) || 0) * L.qty);
-      if (V && V.ok) { const pie = $("#vPie"), op = $("#vOps"); if (pie && t.id === "lPre") pie.innerHTML = vinPie(); if (op && t.id === "lNom" && !V.q) op.innerHTML = vinOps(); } }
+      if (V && V.ok) { const pie = $("#vPie"), op = $("#vOps"); if (pie && t.id !== "lNota") pie.innerHTML = vinPie(); if (op && t.id === "lNom" && !V.q) op.innerHTML = vinOps(); } }
     else if (V && V.ok && t.id === "vBus") { V.q = t.value; $("#vOps").innerHTML = vinOps(); }
     else if (V && V.ok && t.dataset && t.dataset.vq != null) { const l = V.L[+t.dataset.vq]; if (l) { l.q = vNum(t.value); $("#vPie").innerHTML = vinPie(); } }
     else if (t.dataset && t.dataset.dv && C && C.div) { const v = parseMoney(t.value); C.div[t.dataset.dv] = isNaN(v) ? 0 : v; if (t.dataset.dv === "efectivo") C.con = null; divRefresh(); }

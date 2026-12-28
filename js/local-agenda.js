@@ -60,7 +60,7 @@
     [A.fijas, A.hechas, A.turnos, A.tareas] = r.slice(0, 4).map((x) => fail(x) || []);
     // las pistas de stock y compras son un extra: si fallan, la agenda sigue igual
     const hay = Object.fromEntries((r[5].data || []).map((x) => [x.id, x.cafe + x.produ]));
-    A.mochis = (r[4].data || []).filter((i) => { const p = S.prods.find((x) => x.id === i.product_id); return p && (p.categoria === "mochi" || p.formato === "mochi") && i.id in hay; }).map((i) => ({ n: i.nombre.replace(/^mochi\s+/i, ""), q: hay[i.id] })).sort((a, b) => a.q - b.q);
+    A.mochis = (r[4].data || []).filter((i) => { const p = S.prods.find((x) => x.id === i.product_id); return ((p && (p.categoria === "mochi" || p.formato === "mochi")) || S.lprods.some((x) => (x.stock || []).some((s) => s.item === i.id))) && i.id in hay; }).map((i) => ({ n: i.nombre.replace(/^mochi\s+/i, ""), q: hay[i.id] })).sort((a, b) => a.q - b.q);
     A.compras = r[6].error ? 0 : r[6].count || 0;
     A.falta = false; A.ok = true; A.err = "";
   }
