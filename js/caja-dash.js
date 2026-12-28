@@ -84,8 +84,10 @@ window.CajaDash = function (K) {
       sb.from("costo_fijos").select("monto, activo").eq("activo", true),
       sb.from("local_costos").select("lp_id, costo, fecha, created_at").limit(10000),
       sb.from("local_productos").select("*"),
+      sb.from("mermas").select("fecha, nombre, cantidad, unidad, costo").eq("estado", "activo").gte("fecha", desde).limit(5000),
     ]);
-    const [o, m, c, s, it, ins, pre, rec, lin, prods, cfg, fj, lco, lpr] = r;
+    const [o, m, c, s, it, ins, pre, rec, lin, prods, cfg, fj, lco, lpr, mer] = r;
+    D.merma = mer.error ? null : mer.data || []; // sin la migración 095 no se muestra
     D.orders = fail(o); D.movs = juntarPartes(fail(m)).flatMap((x) => (Number(x.comision) ? [x, { id: "com:" + x.id, fecha: x.fecha, tipo: "gasto", monto: x.comision, categoria_id: "comisiones" }] : [x])); D.cats = {}; (c.data || []).forEach((x) => (D.cats[x.id] = x.nombre));
     D.stock = s.error ? null : { movs: s.data || [], items: {} }; if (D.stock) (it.data || []).forEach((x) => (D.stock.items[x.id] = x.nombre));
     D.costos = ins.error || pre.error || rec.error || lin.error ? null : CC.crear({ ins: ins.data, precios: pre.data, rec: rec.data, lin: lin.data, prods: fail(prods), lcostos: lco.data || [], lprods: lpr.data || [], stock: it.data || [] }); // sin la 087, lo del Local queda sin costo
@@ -320,6 +322,11 @@ window.CajaDash = function (K) {
       evol += `<div class="dcard"><b>Ventas por hora</b>${horasCh(A)}</div>`;
     }
 
+    // merma (js/merma.js): plata perdida del período, por producto
+    const mermaCard = () => { if (!D.merma) return "";
+      const ks = new Set(P.keys), l = D.merma.filter((x) => ks.has(x.fecha)), o = {}; l.forEach((x) => { const y = o[x.nombre] || (o[x.nombre] = { v: 0, q: 0, u: x.unidad }); y.v += Number(x.costo) || 0; y.q += Number(x.cantidad); });
+      const tot = l.reduce((a, x) => a + (Number(x.costo) || 0), 0);
+      return `<div class="dcard"><b>Merma${tot ? ` · ${money(tot)}` : ""}</b>${barras(Object.entries(o).sort((a, b) => b[1].v - a[1].v).slice(0, 6).map(([k, y]) => [k, y.v, `${y.q.toLocaleString("es-AR", { maximumFractionDigits: 1 })} ${y.u}`]), money, "Nada anotado en este período.")}<p class="hintp">Lo que se tiró, al costo. No está restado de la ganancia neta. <button type="button" class="linkbtn" data-go="merma">Ver el detalle</button></p></div>`; };
     const kp = (lbl, val, sub, c, cls) => tile(lbl, val, c != null ? "" : sub, c, cls);
     $("#view").innerHTML = `<div class="cdash">
       <div class="dtop">
@@ -353,6 +360,7 @@ window.CajaDash = function (K) {
           <div class="dcard"><b>Lo más vendido</b>${barras(prodRows(A), unid, "Sin pedidos web ni ventas cargadas con productos.")}</div>
           <div class="dcard"><b>Lo que más dejó</b>${ganProdHTML(A)}</div>
           ${D.stock ? `<div class="dcard"><b>Mochis por sabor</b>${barras(orden(A.mochis), unid, "Sin mochis descontados del stock.")}</div>` : ""}
+          ${mermaCard()}
         </div>
       </section>
 

@@ -152,6 +152,8 @@
     [S.cuentas, S.socios, S.cats, S.saldos, S.deudas, S.movs, S.stock, S.tareas, S.compras, S.retiros, S.inv, S.medios, S.pendG] = r.map(fail);
     // reservado en pedidos web pendientes y disponible en la web (si falla, la pestaña sigue igual)
     try { const { data } = await sb.rpc("caja_stock_reservas"); S.reservas = {}; (data || []).forEach((x) => (S.reservas[x.item_id] = x)); } catch (_) { S.reservas = {}; }
+    // cuántos de cada mochi están en el mostrador (migración 095; sin ella no se muestra)
+    try { S.mostr = {}; fail(await sb.from("caja_mostrador_actual").select("item_id,mostrador")).forEach((x) => (S.mostr[x.item_id] = x.mostrador)); } catch (_) { S.mostr = null; }
     stockApplyLocal();
     // qué ítem de stock es qué insumo de Costos (descartables y materias primas) y el último precio de cada uno
     try {
@@ -184,7 +186,7 @@
     clearTimeout(reloadT);
     reloadT = setTimeout(async () => {
       if (stockBusy()) return softReload(); // con toques de stock sin guardar, esperar a que se guarden
-      try { await loadAll(); if (dash) dash.invalidar(); render(); } catch (e) { console.error(e); }
+      try { await loadAll(); if (dash) dash.invalidar(); if (merma) merma.invalidar(); render(); } catch (e) { console.error(e); }
     }, 250);
   }
 
@@ -241,7 +243,7 @@
   const SECC = [
     ["inicio", "Inicio", [["inicio", "Resumen"], ["tareas", "Tareas"]]],
     ["plata", "Plata", [["movs", "Movimientos"], ["retiros", "Retiros"], ["inversion", "Inversión"]]],
-    ["stock", "Stock", [["stock", "Lo que hay"], ["compras", "Comprar"], ["costos/insumos", "Precios"]]],
+    ["stock", "Stock", [["stock", "Lo que hay"], ["merma", "Merma"], ["compras", "Comprar"], ["costos/insumos", "Precios"]]],
     ["recetas", "Recetas", [["costos/productos", "Productos"], ["costos/preps", "Preparaciones"]]],
     ["numeros", "Números", [["dash", "Dashboard"], ["costos/graficos", "Gráficos"], ["costos/fijos", "Costos fijos"]]],
   ];
@@ -275,12 +277,13 @@
     $(".fab").hidden = !["movs", "retiros", "inversion"].includes(S.view);
     document.body.classList.remove("consel");
     const y = window.scrollY;
-    ({ inicio: vInicio, movs: vMovs, retiros: vRetiros, inversion: vInversion, costos: costos ? costos.view : vInicio, dash: dash ? dash.view : vInicio, stock: vStock, tareas: vTareas, compras: vCompras }[S.view] || vInicio)();
+    ({ inicio: vInicio, movs: vMovs, retiros: vRetiros, inversion: vInversion, costos: costos ? costos.view : vInicio, dash: dash ? dash.view : vInicio, stock: vStock, merma: merma ? merma.view : vStock, tareas: vTareas, compras: vCompras }[S.view] || vInicio)();
     window.scrollTo(0, y);
   }
   // v: una vista ("stock") o una pestaña de Costos ("costos/insumos")
   function go(v) {
     const [a, t] = v.split("/");
+    if (!$("#sheet").hidden) closeSheet();
     if (a === "costos" && costos) costos.tab(t || "productos");
     if (a === "dash" && S.view === "costos" && dash) dash.invalidar();
     S.view = a; history.replaceState(null, "", "#" + v.replace("/productos", "")); render(); window.scrollTo(0, 0);
@@ -562,6 +565,8 @@
   const compra = window.CajaCompra ? window.CajaCompra({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, S, fmt, parseMoney, hoy, me: () => S.me,
     qty: (n, u) => qty(n, u), norm: (t) => stNorm(t), lugKey: (t) => lugKey(t), lugares: () => lugares(), stockDe: (item) => insId({ id: item }),
     listo: async () => { S.csel.clear(); if (costos) costos.invalidar(); if (dash) dash.invalidar(); await loadAll(); render(); } }) : null;
+  /* Merma y mochis en el mostrador (js/merma.js, migración 095) */
+  const merma = window.SettoMerma ? window.SettoMerma({ sb, esc, fail, toast, openSheet: (h) => openSheet(h), closeSheet: () => closeSheet(), needMe: () => needMe(), me: () => S.me, hoy, vista: () => S.view, listo: () => softReload() }) : null;
   /* Dashboard (js/caja-dash.js): ventas, costo de lo vendido, ganancia por día y turno, márgenes y subas de insumos */
   const dash = window.CajaDash && window.CostosCalc ? window.CajaDash({ sb, $, esc, fail, toast, needMe, me: () => S.me, view: () => S.view,
     setDot: (k) => { const el = $('[data-dot="numeros"]'); if (el) { el.textContent = k ? "!" : ""; el.hidden = !k; el.title = k ? `${k} suba(s) de insumos para revisar` : ""; } },
@@ -1084,6 +1089,7 @@
     return `<div class="sitem ${low ? "low" : ""}" data-item="${i.id}"><div class="top"><b>${esc(i.nombre)}</b>${priDe(i)}<button data-smas="${i.id}">Más</button></div>
       <div class="places uno"><div class="place"><span class="n"><span>Hay</span><b class="num">${i.cafe + i.produ}</b></span>
         <span class="stp"><button data-sq="${i.id}|cafe|-1" aria-label="Restar uno">−</button><button class="p" data-sq="${i.id}|cafe|1" aria-label="Sumar uno">+</button></span></div></div>
+      ${merma && S.mostr && i.cafe + i.produ > 0 ? (() => { const t = i.cafe + i.produ, m = Math.min(t, S.mostr[i.id] || 0); return `<span class="wm-stk"><span><b>${m}</b> en mostrador · <b>${t - m}</b> congelado${t - m === 1 ? "" : "s"}</span><button class="linkbtn" data-wm="tab" data-v="most">Mover</button></span>`; })() : ""}
       ${rv ? `<span class="hintp reserva">${rv.reservado > 0 ? `<b>${rv.reservado}</b> reservado${rv.reservado > 1 ? "s" : ""} en pedidos web pendientes · ` : ""}En la web: <b>${Math.max(0, rv.disponible)}</b></span>` : ""}
       ${i.actualizado ? `<span class="hintp">Último cambio ${cuando(i.actualizado)}</span>` : ""}</div>`;
   }
@@ -1137,7 +1143,7 @@
       $("#stBody").innerHTML = `${tabs}
       <p class="muted" style="font-size:.88rem;margin-bottom:12px"><b>+</b> suma producción y <b>−</b> descuenta una venta. Podés tocar varias veces seguidas: se guarda todo junto cuando parás. Para cantidades grandes o corregir, tocá <b>Más</b>.</p>
       <div class="stk">${items.map(cardMochi).join("") || stVacio("No hay productos en el stock.")}</div>
-      <div class="toolsrow"><button class="ghost" data-snew>+ Agregar producto</button><button class="ghost" data-shist>Ver últimos cambios</button><a class="ghost" href="panel.html#ajustes/stock_web">Cómo se ve en la web →</a></div>`;
+      <div class="toolsrow">${merma ? `<button class="ghost" data-wm="nueva">Anotar merma</button>` : ""}<button class="ghost" data-snew>+ Agregar producto</button><button class="ghost" data-shist>Ver últimos cambios</button><a class="ghost" href="panel.html#ajustes/stock_web">Cómo se ve en la web →</a></div>`;
       return;
     }
     const pend = pendientesDe(cat), nom = cat === "desc" ? "descartable" : "materia prima", noms = cat === "desc" ? "descartables" : "materias primas";
@@ -1155,7 +1161,7 @@
         <button class="btn solid" data-straer="todos">Traer ${pend.length === 1 ? "ese" : `los ${pend.length}`} al stock</button>
         <p class="hintp">Arrancan en 0. Después contá lo que hay con <b>Más → Contar</b>.</p></div>` : ""}
       ${stGrupos(items, sel ? [sel] : cats.map(([c]) => c)) || (pend.length ? "" : stVacio(`No hay ${noms} en el stock.`))}
-      <div class="toolsrow"><button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button></div>`;
+      <div class="toolsrow">${merma ? `<button class="ghost" data-wm="nueva">Anotar merma</button>` : ""}<button class="ghost" data-snew>+ Agregar ${nom}</button><button class="ghost" data-shist>Ver últimos cambios</button></div>`;
   }
   function stockTab(t) { S.stab = t; S.scat = ""; S.stq = ""; if ($("#stQ")) $("#stQ").value = ""; history.replaceState(null, "", "#stock" + (t === "mochi" ? "" : "/" + t)); vStock(); window.scrollTo(0, 0); }
 
@@ -1253,7 +1259,9 @@
     };
     openSheet("", draw);
     const sh = $("#sheet");
-    sh.onclick = (e) => { const b = e.target.closest("[data-a]"); if (!b) return; A.cant = sh.querySelector("#sCant").value; A[b.dataset.a] = b.dataset.v; if (b.dataset.a === "acc" && b.dataset.v === "sacar") A.motivo = ins ? "uso" : "venta"; draw(sh); };
+    sh.onclick = (e) => { const b = e.target.closest("[data-a]"); if (!b) return;
+      if (merma && b.dataset.v === "merma") return merma.tirar([ins ? { tipo: "insumo", ref: ins.id } : { tipo: "mochi", ref: it.id }]); // pide el motivo y guarda la plata perdida
+      A.cant = sh.querySelector("#sCant").value; A[b.dataset.a] = b.dataset.v; if (b.dataset.a === "acc" && b.dataset.v === "sacar") A.motivo = ins ? "uso" : "venta"; draw(sh); };
     sh.onsubmit = async (e) => {
       e.preventDefault();
       const raw = sh.querySelector("#sCant").value, er = sh.querySelector("#serr");
@@ -1382,11 +1390,11 @@
     const r = fail(await q).filter((m) => m.motivo !== "traslado").filter((m) => ids.has(m.item_id) || !S.stock.some((i) => i.id === m.item_id) && cat === "mochi");
     const itm = (id) => S.stock.find((x) => x.id === id) || { id, nombre: "", cafe: 0, produ: 0 };
     const MOT = { produccion: "Producción", venta: "Venta", merma: "Merma", traslado: "Traslado", conteo: "Conteo", otro: "Otro" };
-    const mot = (m, it) => (insDe(it) && m.motivo === "produccion" ? "Compra" : m.nota && m.motivo === "otro" ? m.nota : MOT[m.motivo]);
+    const mot = (m, it) => (insDe(it) && m.motivo === "produccion" ? "Compra" : m.nota && ["otro", "merma"].includes(m.motivo) ? m.nota : MOT[m.motivo]);
     openSheet(`<div class="sh"><h3>Últimos cambios · ${STABS.find((t) => t[0] === cat)[1]}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
       <div class="items">${r.map((m) => { const it = itm(m.item_id); return `<div class="it ${m.estado === "anulado" ? "done" : ""}"><span class="t"><b>${esc(nomDe(it))}</b><span>${esc(mot(m, it))} · ${esc(m.registro)} · ${cuando(m.created_at)}</span></span>
         <span class="a ${m.delta > 0 ? "pos" : "neg"}" style="font-weight:700">${m.delta > 0 ? "+" : "−"}${insDe(it) ? qty(Math.abs(m.delta), uDe(it)) : Math.abs(m.delta)}</span>
-        ${m.estado === "activo" && !m.lote ? `<button class="linkbtn warn" data-sanul="${m.id}">Anular</button>` : ""}</div>`; }).join("") || `<p class="muted">Todavía no hay cambios.</p>`}</div>`);
+        ${m.estado === "activo" && /^merma:/.test(m.legacy_id || "") ? `<button class="linkbtn warn" data-go="merma">Ver merma</button>` : m.estado === "activo" && !m.lote ? `<button class="linkbtn warn" data-sanul="${m.id}">Anular</button>` : ""}</div>`; }).join("") || `<p class="muted">Todavía no hay cambios.</p>`}</div>`);
   }
 
   /* ---------- TAREAS ---------- */
