@@ -2428,6 +2428,7 @@
       if (b.dataset.savep !== undefined) {
         const d = { ...(P.drafts[id] || uiOf(base)) }; delete d._new;
         if (!String(d.nombre || "").trim()) return toast("Falta el nombre");
+        if (d.categoria === "mochi" && d.activo !== false && !d.img && base && base.activo === false) return toast("Subile una foto antes de mostrarlo en la web");
         if (d.set_mochi === "") d.set_mochi = null;
         if (d.set_bebida === "") d.set_bebida = null;
         if (d.oferta_de === "" || d.categoria !== "especial") delete d.oferta_de;
