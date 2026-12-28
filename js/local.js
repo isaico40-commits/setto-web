@@ -18,6 +18,8 @@
     cargado se estima con el % de costo del resto y se avisa. Solo cuenta comandas cobradas del Local.
   - "Reponer": lo que trae cada día el proveedor de facturas (medialunas, rolls, monoporciones). Usa las mismas funciones que
     Caja → Cargar compra (caja_compra_cargar, migración 091): stock, gasto y precio en un solo paso. Lista en REPO_ITEMS.
+    Si quedaban menos de los que figuran, se elige si se tiraron (va a la merma) o si estaba mal contado.
+    Las otras dos pestañas, Mostrador (mochis a la vista y congelados) y Merma, están en js/merma.js (migración 095).
 */
 (function () {
   const cfg = window.SETTO_CONFIG || {};
@@ -334,7 +336,7 @@
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
         <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["agenda", "Agenda"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span>${k === "membresias" ? `<span class="n ren" data-n="mren" hidden></span>` : ""}</button>`).join("")}</nav>
         <span class="sp"></span>
-        <button class="btn sm repobtn" data-repo title="Cargar lo que trajo el proveedor de facturas"><i class="masic">＋ </i>Reponer</button>
+        <button class="btn sm repobtn" data-repo title="Lo que trajo el proveedor, mochis en el mostrador y merma"><i class="masic">＋ </i>Reponer</button>
         <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club"><i class="masic">＋ </i>Club</button>
         <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
         <button class="mebtn" data-who><i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span></button>
@@ -952,6 +954,7 @@
         <div><span>Tarjeta</span><b class="num">${money(por("tarjeta"))}</b><small>Getnet la acredita después</small></div>
         <div class="${sin.length ? "warn" : ""}"><span>Sin cobrar</span><b class="num">${money(sin.reduce((a, c) => a + c.total, 0))}</b><small>${sin.length} comanda${sin.length === 1 ? "" : "s"}</small></div></div>
       ${gananciaHtml()}
+      ${merma ? merma.hoyHtml() : ""}
       ${arcaTotHtml()}
       ${arcaPendHtml()}
       <ul class="hlist">${S.comandas.map((c) => `<li class="${c.estado === "anulada" ? "anul" : ""}"><button data-com="${c.id}">
@@ -1196,14 +1199,17 @@
     { re: /monoporcion/, nombre: "Monoporciones" },
   ];
   const sinTilde = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const merma = window.SettoMerma ? window.SettoMerma({ sb, esc, fail, toast, openSheet: (h) => { R = null; openSheet(h); }, closeSheet: () => closeSheet(), needMe: () => needMe(), me: () => S.me, hoy,
+    proveedor: () => repoSheet(), hoyListo: () => { if (S.view === "hoy" && $("#sheet").hidden) vHoy(); } }) : null;
+  const repoCab = () => `<div class="sh"><h3>Reponer stock</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>${merma ? merma.tabs("prov") : ""}`;
   let R = null; // hoja abierta: { key, items, cuentas, pago, lugar, ult, sending }
   const repoMonto = (x) => Math.round((x.trajo * x.precio) / x.paquete);
   const repoTotal = () => R.items.reduce((a, x) => a + repoMonto(x), 0);
   const repoCambios = () => R.items.some((x) => x.trajo > 0 || x.quedan !== x.hay);
   async function repoSheet() {
     if (!needMe()) return;
-    const yo = (R = { key: crypto.randomUUID(), items: [], cargando: true });
-    openSheet(`<div class="sh"><h3>Reponer stock</h3><button class="x" data-close aria-label="Cerrar">✕</button></div><p class="muted">Buscando el stock…</p>`);
+    const yo = (R = { key: crypto.randomUUID(), mkey: crypto.randomUUID(), items: [], cargando: true });
+    openSheet(`${repoCab()}<p class="muted">Buscando el stock…</p>`);
     try {
       const [ins, precios, stock, cuentas] = (await Promise.all([
         sb.from("costo_insumos").select("id, nombre, paquete").eq("activo", true).eq("unidad", "u").order("created_at"),
@@ -1234,23 +1240,30 @@
   function repoPie(x) {
     if (x.quedan < 0) return `<b class="sc">Figura en ${x.quedan}: poné cuántas hay de verdad</b>`;
     const doc = x.uno && x.trajo && (x.trajo * 2) % x.paquete === 0 ? `${String(Math.round((x.trajo / x.paquete) * 100) / 100).replace(".", ",")} ${x.trajo === x.paquete ? x.uno : x.varios} · ` : "";
-    return x.trajo ? `${doc}<b>${money(repoMonto(x))}</b> · ahora hay <b class="num">${x.quedan + x.trajo}</b>` : x.quedan !== x.hay ? `Se corrige el stock: había ${x.hay}, quedan <b class="num">${x.quedan}</b>` : x.contado ? "" : "Todavía sin contar en el stock";
+    return x.trajo ? `${doc}<b>${money(repoMonto(x))}</b> · ahora hay <b class="num">${x.quedan + x.trajo}</b>` : x.quedan > x.hay ? `Se corrige el stock: había ${x.hay}, quedan <b class="num">${x.quedan}</b>` : x.contado || x.quedan < x.hay ? "" : "Todavía sin contar en el stock";
   }
-  const repoMal = () => R.sending || !repoCambios() || R.items.some((x) => x.quedan < 0) || (R.pago !== "sin" && R.items.some((x) => x.trajo > 0 && !(x.precio > 0)));
-  function repoBoton() { const t = repoTotal(), hay = R.items.some((x) => x.trajo > 0); return R.sending ? "Guardando…" : !hay ? (repoCambios() ? "Guardar conteo" : "Anotá lo que trajo") : R.pago === "sin" ? "Guardar en el stock" : `Guardar · <span class="num">${money(t)}</span>`; }
+  // figuraban más de los que quedan: ¿se tiraron o estaba mal contado?
+  function repoFalta(x, i) {
+    if (!merma || x.quedan < 0 || x.quedan >= x.hay) return "";
+    const n = x.hay - x.quedan, p = x.precio / x.paquete;
+    return `<span>${n === 1 ? "Falta 1" : `Faltan ${n}`} de ${x.hay}:</span><span class="wm-lug">${[[1, `${n === 1 ? "Se tiró" : "Se tiraron"}${p > 0 ? ` · ${money(n * p)}` : ""}`], [0, "Estaba mal contado"]].map(([v, l]) => `<button type="button" data-rtira="${i}:${v}" aria-pressed="${x.tiro === !!v}">${l}</button>`).join("")}</span>`;
+  }
+  const repoMal = () => R.sending || !repoCambios() || R.items.some((x) => x.quedan < 0) || (R.pago !== "sin" && R.items.some((x) => x.trajo > 0 && !(x.precio > 0))) || repoDuda();
+  const repoDuda = () => !!merma && R.items.some((x) => x.quedan >= 0 && x.quedan < x.hay && x.tiro == null);
+  function repoBoton() { const t = repoTotal(), hay = R.items.some((x) => x.trajo > 0); return R.sending ? "Guardando…" : repoDuda() ? "Elegí si se tiraron" : !hay && R.items.some((x) => x.tiro && x.quedan < x.hay) ? "Anotar merma" : !hay ? (repoCambios() ? "Guardar conteo" : "Anotá lo que trajo") : R.pago === "sin" ? "Guardar en el stock" : `Guardar · <span class="num">${money(t)}</span>`; }
   function repoRefresh() {
-    R.items.forEach((x, i) => { const p = $(`#sheet [data-rpie="${i}"]`); if (p) p.innerHTML = repoPie(x); });
+    R.items.forEach((x, i) => { const p = $(`#sheet [data-rpie="${i}"]`); if (p) p.innerHTML = repoPie(x); const f = $(`#sheet [data-rfalta="${i}"]`); if (f) f.innerHTML = repoFalta(x, i); });
     const b = $("#sheet [data-repook]"); if (b) { b.innerHTML = repoBoton(); b.disabled = repoMal(); }
   }
   function drawRepo() {
-    openSheet(`<div class="sh"><h3>Reponer stock</h3><button class="x" data-close aria-label="Cerrar">✕</button></div>
+    openSheet(`${repoCab()}
       <p class="muted">Lo que trajo ${esc(R.lugar)}. Si tiraste o faltan, corregí “Quedaban”.</p>
       ${R.ult.length ? `<p class="rpya">Hoy ya se cargó: ${R.ult.map((m) => `${m.delta} ${esc(m.nombre.toLowerCase())} (${esc(m.registro)}, ${hora(m.created_at)})`).join(" · ")}</p>` : ""}
       ${R.items.length ? R.items.map((x, i) => `<div class="rp"><b class="rpn">${x.nombre}</b><div class="rpf">
         <label class="f">Quedaban<input class="inp num" data-rq="${i}" inputmode="numeric" value="${x.quedan}" autocomplete="off"></label>
         <div class="f"><span>Trajo</span><span class="stepper big"><button data-rn="${i}:-1" aria-label="${x.nombre}: sacar ${x.paquete}">−</button><input class="num" data-rt="${i}" inputmode="numeric" value="${x.trajo}" aria-label="Cuántas ${x.nombre.toLowerCase()} trajo" autocomplete="off"><button data-rn="${i}:1" aria-label="${x.nombre}: sumar ${x.paquete}">+</button></span></div>
         <label class="f">$ por ${x.uno || "unidad"}<input class="inp num" data-rp="${i}" inputmode="numeric" value="${x.precio || ""}" placeholder="$" autocomplete="off"></label></div>
-        <p class="rpp" data-rpie="${i}">${repoPie(x)}</p></div>`).join("") : `<p class="muted">No encontré medialunas, rolls ni monoporciones entre los insumos de la Caja.</p>`}
+        <p class="rpp" data-rpie="${i}">${repoPie(x)}</p><div class="rpt" data-rfalta="${i}">${repoFalta(x, i)}</div></div>`).join("") : `<p class="muted">No encontré medialunas, rolls ni monoporciones entre los insumos de la Caja.</p>`}
       <div class="og"><span class="eyebrow">¿Con qué se pagó?</span><div class="chips">${R.pagos.map(([k, l]) => `<button data-rpago="${esc(k)}" aria-pressed="${k === R.pago}">${esc(l)}</button>`).join("")}</div></div>
       <button class="btn solid big wide" data-repook ${repoMal() ? "disabled" : ""}>${repoBoton()}</button>
       <p class="hintp" id="rpHint">${repoHint()}</p>`);
@@ -1260,7 +1273,13 @@
     if (!R || R.cargando || repoMal() || !needMe()) return;
     const yo = R; R.sending = true; repoRefresh();
     try {
-      // primero lo que quedaba (conteo) y después lo que entró; si algo falla y se reintenta, el conteo no se repite y la compra tampoco (key)
+      // lo que se tiró va a la merma (mkey: si se reintenta no se anota dos veces) y también sale del stock
+      const tir = merma ? R.items.filter((x) => x.item && x.tiro && x.quedan >= 0 && x.quedan < x.hay) : [];
+      if (tir.length) {
+        fail(await sb.rpc("merma_cargar", { p_key: R.mkey, p_motivo: "vencido", p_nota: null, p_por: S.me, p_lineas: tir.map((x) => ({ tipo: "insumo", ref: x.insumo, cantidad: x.hay - x.quedan })) }));
+        tir.forEach((x) => { x.hay = x.quedan; }); R.mkey = crypto.randomUUID(); merma.invalidar();
+      }
+      // después lo que quedaba (conteo) y por último lo que entró; si algo falla y se reintenta, el conteo no se repite y la compra tampoco (key)
       for (const x of R.items) if (x.item && x.quedan !== x.hay) { fail(await sb.rpc("caja_stock_contar", { p_item: x.item, p_lugar: "cafe", p_cant: x.quedan, p_registro: S.me })); x.hay = x.quedan; }
       const l = R.items.filter((x) => x.trajo > 0);
       if (l.length) {
@@ -1272,7 +1291,7 @@
         G.at = 0; // el costo de hoy puede haber cambiado
       }
       if (R === yo) closeSheet();
-      toast(l.length ? `Stock: ${l.map((x) => `${x.nombre.toLowerCase()} ${x.quedan + x.trajo}`).join(" · ")}` : "Conteo guardado", 4000);
+      toast(l.length ? `Stock: ${l.map((x) => `${x.nombre.toLowerCase()} ${x.quedan + x.trajo}`).join(" · ")}` : tir.length ? "Merma anotada" : "Conteo guardado", 4000);
     } catch (e) { yo.sending = false; if (R === yo) repoRefresh(); toast(e.message, 4000); }
   }
 
@@ -1703,6 +1722,7 @@
     if (R && !R.cargando) {
       if (d.rn) { const [i, n] = d.rn.split(":").map(Number), x = R.items[i]; x.trajo = Math.max(0, Math.min(999, x.trajo + n * x.paquete)); $(`#sheet [data-rt="${i}"]`).value = x.trajo; return repoRefresh(); }
       if (d.rpago) { R.pago = d.rpago; document.querySelectorAll("#sheet [data-rpago]").forEach((y) => y.setAttribute("aria-pressed", String(y.dataset.rpago === R.pago))); $("#rpHint").textContent = repoHint(); return repoRefresh(); }
+      if (d.rtira) { const [i, v] = d.rtira.split(":").map(Number); R.items[i].tiro = !!v; return repoRefresh(); }
       if (d.repook !== undefined) return repoGuardar();
     }
     if (d.clubok !== undefined) return clubNuevoGuardar(b);
