@@ -12,6 +12,8 @@ window.CajaCompra = function (K) {
   const txt = (n) => String(Math.round(Number(n) * 1000) / 1000).replace(".", ",");
   const plata = (n) => Number(n).toLocaleString("es-AR", { maximumFractionDigits: 2 });
   const UN = { g: [["kg", 1000], ["g", 1]], ml: [["l", 1000], ["ml", 1]], u: [["u", 1]] };
+  // insumo nuevo: un solo desplegable con todas las unidades; la que se elige define en qué se mide el insumo
+  const UKS = [["kg", "g"], ["g", "g"], ["l", "ml"], ["ml", "ml"], ["u", "u"]], ukTxt = (k) => (k === "u" ? "unidades" : k);
   // palabras del nombre sin plural ni palabras cortas, para avisar de nombres parecidos
   const raices = (t) => norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 3).map((w) => w.replace(/(es|s)$/, ""));
   const parecidos = (t) => { const r = raices(t); return r.length ? activos().filter((i) => raices(i.nombre).some((w) => r.includes(w))).slice(0, 6) : []; };
@@ -63,10 +65,9 @@ window.CajaCompra = function (K) {
     const lineaHTML = (l, i) => {
       const u = uDe(l), nv = l.nuevo;
       return `<div class="cl" data-i="${i}"><div class="clt"><b>${esc(l.nombre)}</b>${nv ? `<span class="pri">nuevo</span>` : ""}<button type="button" class="x" data-cl="sacar" aria-label="Sacar ${esc(l.nombre)}">×</button></div>
-        ${nv ? `<div class="clnv"><div class="seg">${[["materia", "Ingrediente"], ["packaging", "Descartable"]].map(([k, t]) => `<button type="button" data-cl="tipo" data-v="${k}" aria-pressed="${nv.tipo === k}">${t}</button>`).join("")}</div>
-          <div class="seg">${[["g", "Se pesa"], ["ml", "Líquido"], ["u", "Por unidad"]].map(([k, t]) => `<button type="button" data-cl="unidad" data-v="${k}" aria-pressed="${nv.unidad === k}">${t}</button>`).join("")}</div></div>` : ""}
+        ${nv ? `<div class="clnv"><div class="seg">${[["materia", "Ingrediente"], ["packaging", "Descartable"]].map(([k, t]) => `<button type="button" data-cl="tipo" data-v="${k}" aria-pressed="${nv.tipo === k}">${t}</button>`).join("")}</div></div>` : ""}
         <div class="clf${u ? "" : " suelto"}"><div class="fl"><span>Cuántos</span><span class="vq"><button type="button" data-cl="n" data-v="-1" aria-label="Uno menos">−</button><input data-c="n" inputmode="decimal" value="${txt(l.n)}" aria-label="Cuántos ${esc(l.nombre)}"><button type="button" data-cl="n" data-v="1" aria-label="Uno más">+</button></span></div>
-          ${u ? `<label class="fl"><span>Cada uno trae</span><span class="cltr"><input data-c="trae" inputmode="decimal" value="${esc(l.trae)}" aria-label="Cuánto trae cada ${esc(l.nombre)}">${UN[u].length > 1 ? `<select data-c="uk" aria-label="Unidad">${UN[u].map(([k]) => `<option${k === l.uk ? " selected" : ""}>${k}</option>`).join("")}</select>` : `<i>u</i>`}</span></label>` : ""}
+          ${u ? `<label class="fl"><span>Cada uno trae</span><span class="cltr"><input data-c="trae" inputmode="decimal" value="${esc(l.trae)}" aria-label="Cuánto trae cada ${esc(l.nombre)}">${nv || UN[u].length > 1 ? `<select data-c="uk" aria-label="Unidad de ${esc(l.nombre)}">${(nv ? UKS : UN[u]).map(([k]) => `<option value="${k}"${k === l.uk ? " selected" : ""}>${ukTxt(k)}</option>`).join("")}</select>` : `<i>unidades</i>`}</span></label>` : ""}
           <label class="fl"><span>Precio de cada uno</span><span class="vp"><span>$</span><input data-c="precio" inputmode="decimal" value="${esc(l.precio)}" placeholder="0" aria-label="Precio de cada ${esc(l.nombre)}"></span></label></div>
         <p class="hintp" data-pie>${pie(l)}</p></div>`;
     };
@@ -116,7 +117,7 @@ window.CajaCompra = function (K) {
       const t = e.target, c = t.closest(".cl");
       if (t.id === "ccq") { D.q = t.value; $("#ccr").innerHTML = buscaHTML(); return; }
       toca();
-      if (c && t.dataset.c) { const l = D.L[+c.dataset.i]; l[t.dataset.c] = t.dataset.c === "n" ? num(t.value) : t.value; return refrescar(+c.dataset.i); }
+      if (c && t.dataset.c) { const l = D.L[+c.dataset.i]; l[t.dataset.c] = t.dataset.c === "n" ? num(t.value) : t.value; if (t.dataset.c === "uk" && l.nuevo) l.nuevo.unidad = UKS.find(([k]) => k === l.uk)[1]; return refrescar(+c.dataset.i); }
       if (t.id === "cct") { D.total = t.value; D.auto = !t.value.trim(); $("#ccs").innerHTML = totalHTML(); boton(); }
       if (t.id === "ccln") D.lugN = t.value;
       if (t.id === "ccd") D.fecha = t.value;
@@ -138,7 +139,6 @@ window.CajaCompra = function (K) {
         if (d.cl === "n") l.n = Math.max(1, Math.round((Number(l.n) || 0) + +d.v));
         if (d.cl === "igual") { l.precio = plata(l.ult.precio); const u = uDe(l), k = UN[u].find(([, f]) => l.ult.paquete >= f) || UN[u][UN[u].length - 1]; l.uk = k[0]; l.trae = txt(l.ult.paquete / k[1]); }
         if (d.cl === "tipo") l.nuevo.tipo = d.v;
-        if (d.cl === "unidad" && l.nuevo.unidad !== d.v) { l.nuevo.unidad = d.v; const x = linea({ nuevo: l.nuevo, nombre: l.nombre }); l.trae = x.trae; l.uk = x.uk; }
         return draw();
       }
     };
