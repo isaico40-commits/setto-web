@@ -174,7 +174,7 @@
     // carta (para elegir qué se vendió) y qué producto de stock es cada mochi; si falla, la entrada se carga como antes
     try {
       const [p, l, rc, lp] = await Promise.all([
-        sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_mochi,promo_cant,activo,orden,antes").order("orden"),
+        sb.from("products").select("*").order("orden"),
         sb.from("caja_stock_items").select("id,product_id").not("product_id", "is", null).eq("activo", true),
         sb.from("costo_recetas").select("product_id").eq("tipo", "producto").eq("activo", true),
         sb.from("local_productos").select("id,precio,stock,receta_id,created_at").eq("activo", true).order("created_at"),
@@ -564,7 +564,8 @@
   const needMe = () => { if (!S.me) { whoSheet(); toast("Primero elegí quién sos"); return false; } return true; };
   /* Recetas, precios y costos (js/caja-costos.js): sus pestañas se reparten en las secciones del menú */
   const costos = window.CajaCostos ? window.CajaCostos({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, me: () => S.me, view: () => S.view,
-    nav: () => drawNav(), compra: true, mochi: (pid) => mochiSheet(pid ? (S.stockDe || {})[pid] : null), esMochi: (pid) => !!(S.stockDe || {})[pid], cambio: () => { if (S.view !== "costos") softReload(); }, stockHTML: (id) => stockDeHTML(id) }) : null;
+    nav: () => drawNav(), compra: true, mochi: (pid) => mochiSheet(pid ? (S.stockDe || {})[pid] : null), esMochi: (pid) => !!(S.stockDe || {})[pid], cambio: () => { if (S.view !== "costos") softReload(); }, stockHTML: (id) => stockDeHTML(id),
+    recargar: () => loadAll().catch((e) => console.error(e)) }) : null;
   /* Cargar compra (js/caja-compra.js): gasto + precio + stock + lista, todo en una */
   const compra = window.CajaCompra ? window.CajaCompra({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, S, fmt, parseMoney, hoy, me: () => S.me,
     qty: (n, u) => qty(n, u), norm: (t) => stNorm(t), lugKey: (t) => lugKey(t), lugares: () => lugares(), stockDe: (item) => insId({ id: item }),
@@ -643,7 +644,7 @@
     const vendHtml = () => {
       if (D.tipo !== "entrada" || !(S.prods || []).length) return "";
       if (!D.items.length && D.categoria_id !== "venta_directa" && !D.verItems) return `<button type="button" class="ghost vbtn" data-set="verItems" data-v="1">+ Elegir lo que se vendió <small>(descuenta stock)</small></button>`;
-      const visibles = S.prods.filter((p) => p.activo !== false);
+      const visibles = S.prods.filter((p) => p.activo !== false || p.solo_local);
       const mochisCarta = visibles.filter((p) => p.categoria === "mochi");
       const lineas = D.items.map((l, i) => {
         const p = prodPor(l.id) || {}, cant = p.promo_cant || 5, n = (l.mochis || []).length;

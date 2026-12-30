@@ -84,7 +84,7 @@
     if ((ini && now < ini) || (fin && now >= fin)) return 0;
     const x = (F.precios || {})[p.id] || {}, v = Number(sz === "16 oz" ? x.p16 : x.p12); return v > 0 ? Math.round(v) : 0;
   };
-  const on = (p) => p.activo !== false;
+  const on = (p) => p.activo !== false || !!p.solo_local; // publicado en la web o solo para el mostrador (migración 097)
   const find = (id) => S.prods.find((p) => p.id === id);
   const fmtP = (p) => (p.categoria === "especial" ? p.formato || "mochi" : p.categoria);
   const esBebida = (p) => ["set", "dirty"].includes(fmtP(p));
@@ -161,7 +161,7 @@
   /* ---------- carga ---------- */
   async function loadBase() {
     const [prods, pers, socios, lprods, finde, club, lcats, arcaCfg] = await Promise.all([
-      sb.from("products").select("id,categoria,nombre,formato,precio,precio_12,precio_16,set_bebida,set_mochi,promo_cant,activo,agotado,orden,img,oferta_de").eq("activo", true).order("orden"),
+      sb.from("products").select("*").order("orden"),
       sb.from("settings").select("value").eq("key", "personalizacion").maybeSingle(),
       sb.from("caja_socios").select("id,nombre,activo").order("orden"),
       sb.from("local_productos").select("*").eq("activo", true).order("orden"),
@@ -175,7 +175,7 @@
     S.lcats = (!lcats.error && lcats.data && lcats.data.value) || null;
     S.arca = (!arcaCfg.error && arcaCfg.data && arcaCfg.data.value) || null; S.falta078 = !S.arca; // sin la fila: falta correr la 078
     S.falta062 = !!lprods.error; S.lprods = lprods.error ? [] : lprods.data || [];
-    S.prods = fail(prods) || []; S.pers = (fail(pers) || {}).value || {}; S.socios = (fail(socios) || []).filter((s) => s.activo);
+    S.prods = (fail(prods) || []).filter(on); S.pers = (fail(pers) || {}).value || {}; S.socios = (fail(socios) || []).filter((s) => s.activo);
     // el borrador guardado se limpia si cambió la carta
     S.ticket = S.ticket.filter((l) => { if (l.qty <= 0) return false; if (l.tipo === "libre") return true; if (l.tipo === "lp") return !!findLp(l.lp); const p = find(l.id); return p && vendible(p); }); guardarTicket();
   }

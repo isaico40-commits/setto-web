@@ -739,4 +739,13 @@ body.caja.consel{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 .mchf small{font-size:.8rem;color:var(--ink-2);line-height:1.3}
 .mchf em{font-style:normal;font-weight:700}
 .mchk{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;white-space:nowrap}
+.kdonde{margin-top:18px}
+.pwback{justify-self:start}
+.pwfs{display:grid;gap:10px}
+.pwf{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pwi{width:84px;height:84px;border-radius:16px;overflow:hidden;background:var(--bg-2);display:grid;place-items:center;font-size:.76rem;color:var(--ink-2);flex:none}
+.pwi img{width:100%;height:100%;object-fit:cover;display:block}
+.pwchk{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.pwo{display:flex;align-items:center;gap:8px;font-weight:600;margin-left:auto}
+.pwo input{width:74px;font:inherit;color:var(--ink);background:var(--card);border:1.5px solid color-mix(in srgb,var(--turquesa) 50%,transparent);border-radius:12px;padding:8px 10px}
 .mchk input{width:20px;height:20px;accent-color:var(--teal,#126b69)}
