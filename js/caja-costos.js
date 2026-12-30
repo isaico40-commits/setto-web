@@ -6,6 +6,8 @@
   - Costo por unidad de una receta = suma de ingredientes / (rinde × (1 − merma)).
   - Sets: bebida + mochi de la carta (no tienen receta propia).
   - Un especial que es oferta de un producto de la carta (oferta_de) usa la receta de ese producto: no hay dos para lo mismo.
+  - Bebidas y sets nuevos se crean desde acá ("+ Crear"): quedan en products ocultos (activo = false).
+    "Dónde se vende", en la receta: Local (solo_local, migración 097) y Web (activo, con la ficha de js/producto-web.js).
   - Del local: productos que solo se venden en el mostrador (local_productos). Llevan receta (receta_id, migración 091) o, si no,
     cuánto cuesta uno puesto a mano (migración 087).
   Las pestañas se eligen desde el menú de la Caja: Productos y Preparaciones (Recetas), Insumos (Stock), Gráficos y Fijos (Números).
@@ -58,7 +60,7 @@ window.CajaCostos = function (K) {
       sb.from("costo_precio_actual").select("*"),
       sb.from("costo_recetas").select("*").eq("activo", true).order("orden"),
       sb.from("costo_receta_lineas").select("*").order("orden"),
-      sb.from("products").select("id,categoria,nombre,formato,img,precio,precio_12,precio_16,set_bebida,set_mochi,oferta_de,activo,orden").order("orden"),
+      sb.from("products").select("*").order("orden"),
       sb.from("costo_lugares").select("nombre").eq("activo", true).order("nombre"),
     ]);
     const [ins, pre, rec, lin, prods, lug] = r.map(fail);
@@ -160,9 +162,11 @@ window.CajaCostos = function (K) {
   }
   // mochis del stock que no están publicados en la web (se venden en el Local o todavía no se venden)
   const soloStock = (p) => !p.activo && p.categoria === "mochi" && !!C.enStock && C.enStock.has(p.id);
+  // bebidas y sets creados pero sin publicar en la carta
+  const sinPublicar = (p) => !p.activo && (p.categoria === "dirty" || p.categoria === "set");
   function filasProductos(sinFijos, conStock) {
     const t0 = TF(), tf = !sinFijos && C.conF && t0.tasa > 0 ? t0.tasa : 0;
-    return C.prods.filter((p) => (p.activo || (conStock && soloStock(p))) && ["mochi", "dirty", "especial", "set"].includes(p.categoria) && !(window.CostosCalc && CostosCalc.repetido(p, C.prods))).map((p) => ({
+    return C.prods.filter((p) => (p.activo || (conStock && (soloStock(p) || sinPublicar(p)))) && ["mochi", "dirty", "especial", "set"].includes(p.categoria) && !(window.CostosCalc && CostosCalc.repetido(p, C.prods))).map((p) => ({
       p, g: grupo(p),
       sizes: tamanos(p).map((t) => { const c0 = costoProd(p, t), pr = precioDe(p, t), ok = !c0.sinReceta.length && !c0.faltan.size && c0.cost != null;
         // con "Sumar costos fijos": al costo de la receta se le suma el % de fijos sobre el precio
@@ -182,7 +186,7 @@ window.CajaCostos = function (K) {
       return;
     }
     memo = {};
-    el.innerHTML = `<div class="h1row"><h1 class="h1">${TITULO[C.tab]}</h1>${C.tab === "insumos" && K.compra ? `<button class="btn solid" data-compra>Cargar compra</button>` : ""}</div>
+    el.innerHTML = `<div class="h1row"><h1 class="h1">${TITULO[C.tab]}</h1>${C.tab === "insumos" && K.compra ? `<button class="btn solid" data-compra>Cargar compra</button>` : C.tab === "productos" ? `<button class="btn solid" data-kcrear="">+ Crear</button>` : ""}</div>
       ${C.tab === "productos" ? `<p class="muted kintro">Qué lleva cada producto. De acá sale cuánto cuesta, cuánto te queda y qué se descuenta del stock en cada venta.</p>` : ""}
       <div id="kbody"></div>`;
     ({ productos: vProductos, preps: vPreps, insumos: vInsumos, graficos: vGraficos, fijos: vFijos }[C.tab] || vProductos)();
@@ -194,7 +198,7 @@ window.CajaCostos = function (K) {
   function vProductos() {
     const filas = filasProductos(false, true);
     const ver = C.filtro === "todos" ? filas : filas.filter((f) => f.g === C.filtro);
-    const tods = filas.filter((f) => f.p.activo).flatMap((f) => f.sizes), ok = tods.filter((s) => s.ok && s.m != null);
+    const tods = filas.filter((f) => f.p.activo || f.p.solo_local).flatMap((f) => f.sizes), ok = tods.filter((s) => s.ok && s.m != null);
     const prom = ok.length ? ok.reduce((a, s) => a + s.m, 0) / ok.length : null;
     const sinPrecio = C.ins.filter((i) => i.activo && !C.pre[i.id] && usado(i.id)).length;
     const lpSin = C.falta087 ? 0 : C.lp.filter((x) => !lpVinc(x)).length;
@@ -211,7 +215,7 @@ window.CajaCostos = function (K) {
       <div class="filters" style="margin-top:14px">${chip("todos", "Todos")}${C.lp.length ? chip("local", `Del local${lpSin ? ` (${lpSin} sin receta)` : ""}`) : ""}${chip("mochis", "Mochis")}${chip("bebidas", "Bebidas")}${chip("sets", "Sets")}</div>
       ${C.filtro === "local" ? localHTML() : `<div class="kleg4"><span><i class="ci"></i>Insumos</span><span><i class="cp"></i>Packaging</span><span><i class="cq"></i>Te queda</span></div>
       <div class="kprods">${ver.map(cardProd).join("") || `<div class="emptyc"><span>No hay productos en la carta.</span></div>`}</div>
-      ${K.mochi && ["todos", "mochis"].includes(C.filtro) ? `<div class="toolsrow"><button class="ghost" data-kmochi="">+ Nuevo mochi</button></div>` : ""}
+      <div class="toolsrow">${["todos", "bebidas"].includes(C.filtro) ? `<button class="ghost" data-kcrear="dirty">+ Nueva bebida</button>` : ""}${["todos", "sets"].includes(C.filtro) ? `<button class="ghost" data-kcrear="set">+ Nuevo set</button>` : ""}${K.mochi && ["todos", "mochis"].includes(C.filtro) ? `<button class="ghost" data-kmochi="">+ Nuevo mochi</button>` : ""}</div>
       <p class="kpinote kleyenda"><span class="kdot kd-ok"></span>65% o más <span class="kdot kd-mid"></span>50 a 65% <span class="kdot kd-low"></span>menos de 50%. Margen = (precio − costo) / precio. Costo = materia prima y packaging. Alquiler y servicios no van por producto: se cubren con volumen (Fijos → punto de equilibrio).</p>`}`;
   }
   /* ---------- productos propios del local: su receta o, si no, un costo puesto a mano ---------- */
@@ -295,7 +299,7 @@ window.CajaCostos = function (K) {
     };
     return `<button class="kprod" data-kp="${esc(p.id)}">
       ${p.img ? `<img class="kth" src="${esc(p.img)}" alt="" loading="lazy">` : `<span class="kth ph">${esc(p.nombre[0])}</span>`}
-      <span class="kpb"><span class="kpn"><b>${esc(p.nombre)}</b><small>${{ mochis: p.categoria === "especial" ? "Especial" : p.activo ? "Mochi" : botonDe(p) ? "Mochi · solo en el Local" : "Mochi · no está a la venta", bebidas: p.categoria === "especial" ? "Especial" : "Bebida", sets: "Set · bebida + mochi" }[f.g]}</small></span>
+      <span class="kpb"><span class="kpn"><b>${esc(p.nombre)}</b><small>${{ mochis: p.categoria === "especial" ? "Especial" : p.activo ? "Mochi" : botonDe(p) ? "Mochi · solo en el Local" : "Mochi · no está a la venta", bebidas: p.categoria === "especial" ? "Especial" : p.activo ? "Bebida" : p.solo_local ? "Bebida · solo en el Local" : "Bebida · sin publicar", sets: p.activo ? "Set · bebida + mochi" : p.solo_local ? "Set · solo en el Local" : "Set · sin publicar" }[f.g]}</small></span>
       ${f.sizes.map(fila).join("")}</span><span class="kgo">›</span></button>`;
   }
 
@@ -584,7 +588,153 @@ window.CajaCostos = function (K) {
       ${sz.length > 1 ? `<div class="seg kszseg">${sz.map((t) => `<button type="button" data-kp="${esc(p.id)}" data-ktam="${t}" aria-pressed="${t === tam}">${t}</button>`).join("")}</div>` : ""}
       ${resumenHTML(c.cost, pr, m, ok, c.faltan, c.sinReceta, "Set")}
       <div class="items" style="margin-top:12px">${fila("Bebida", c.b, c.cb, tam)}${fila("Mochi", c.m, c.cm, null)}</div>
-      <p class="hintp">El set no tiene receta propia: suma la bebida y el mochi de la carta. Tocá cada uno para ver o editar su receta.</p>`);
+      <p class="hintp">El set no tiene receta propia: suma la bebida y el mochi de la carta. Tocá cada uno para ver o editar su receta.</p>
+      ${dondeHTML(p)}
+      ${sinPublicar(p) ? `<div class="toolsrow"><button type="button" class="ghost" data-kedp>Nombre, precios y combinación</button></div>` : ""}`,
+      (sh) => {
+        sh.onclick = (e) => { if (e.target.closest("[data-kedp]")) productoForm(p.id); else if (e.target.closest("[data-kweb]")) abrirWeb(p.id, tam); };
+        sh.onchange = (e) => { if (e.target.id === "kLoc") ponerLocal(p.id, e.target); };
+      });
+  }
+
+  /* ---------- dónde se vende: Local y web ---------- */
+  const conDonde = (p) => !!p && ["dirty", "set", "mochi"].includes(p.categoria);
+  const enLocal = (p) => p.activo || (p.categoria === "mochi" ? botonDe(p) : !!p.solo_local);
+  function dondeHTML(p) {
+    if (!conDonde(p)) return "";
+    return `<div class="kdonde" id="kDonde"><h4 class="kh4">Dónde se vende</h4><div class="mchf">
+      <div><span><b>Local</b><small>${p.activo ? "Sale en las comandas porque está publicado en la web" : "Aparece para tocar en las comandas"}</small></span>${p.activo ? "<em>Sí</em>" : `<label class="mchk"><input type="checkbox" id="kLoc" ${enLocal(p) ? "checked" : ""}><span>Se vende</span></label>`}</div>
+      <div><span><b>Web</b><small>${p.activo ? (p.agotado ? "Publicado, marcado como agotado" : "Publicado en la carta") : "Oculto. Se publica con foto, descripción y precio"}</small></span><button type="button" class="${p.activo ? "ghost" : "btn solid"}" data-kweb>${p.activo ? "Editar ficha" : "Publicar"}</button></div></div></div>`;
+  }
+  async function ponerLocal(id, ck) {
+    const p = prodPor(id), si = ck.checked, no = (m) => { ck.checked = !si; ck.disabled = false; toast(m); };
+    if (!needMe()) return;
+    if (si && !tamanos(p).some((t) => precioDe(p, t) > 0)) return no("Primero ponele el precio");
+    ck.disabled = true;
+    try {
+      if (p.categoria === "mochi") {
+        const i = (C.stk || []).find((y) => y.product_id === id && y.activo); if (!i) return no("Ese mochi no está en el Stock");
+        fail(await sb.rpc("mochi_guardar", { p_item: i.id, p_datos: { nombre: p.nombre, local: si }, p_por: K.me() }));
+      } else {
+        const r = fail(await sb.from("products").update({ solo_local: si, updated_at: new Date().toISOString() }).eq("id", id).select("id"));
+        if (!r.length) throw new Error("No se pudo guardar");
+      }
+      await reload(); if (K.recargar) K.recargar(); if (K.view() === "costos") view();
+      ck.disabled = false; toast(si ? `${p.nombre} ya se vende en el Local` : `${p.nombre} ya no se vende en el Local`);
+    } catch (e) { no(/solo_local/.test(e.message) ? "Falta correr la migración 097 en la base" : e.message); }
+  }
+  // la receta de una bebida lleva su mismo nombre (la de un mochi la cambia la base)
+  async function renombrarRecetas(id, nombre) {
+    for (const r of C.rec.filter((x) => x.tipo === "producto" && x.product_id === id && x.nombre !== nombre)) {
+      fail(await sb.rpc("costo_receta_guardar", { p_id: r.id, p_datos: { nombre, tipo: "producto", product_id: id, tamano: r.tamano, rinde: Number(r.rinde), rinde_unidad: r.rinde_unidad, merma: Number(r.merma), nota: r.nota || "", activo: true }, p_lineas: null, p_por: K.me() }));
+    }
+  }
+  const fichaWeb = window.ProductoWeb ? window.ProductoWeb({ sb, $, esc, fail, toast, openSheet, needMe, num, fmt: fmtC, prods: () => C.prods, enStock: (id) => C.enStock.has(id),
+    guardado: async (id, antes, nombre) => {
+      if (antes !== nombre && (prodPor(id) || {}).categoria === "dirty") await renombrarRecetas(id, nombre);
+      await reload(); if (K.recargar) K.recargar(); if (K.view() === "costos") view();
+    } }) : null;
+  const abrirWeb = (id, tam) => { if (fichaWeb) fichaWeb(id, () => abrirProd(id, tam)); };
+
+  /* ---------- crear una bebida o un set (y editarlos mientras no estén publicados) ---------- */
+  const sinAcentos = (t) => String(t || "").trim().replace(/\s+/g, " ").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  function productoForm(id, tipo0) {
+    if (!needMe()) return;
+    const p0 = id ? prodPor(id) : null; if (id && (!p0 || !sinPublicar(p0))) return toast("Ya está publicado: se cambia en Editar ficha");
+    const F = { tipo: p0 ? p0.categoria : tipo0 || "dirty", b: (p0 && p0.set_bebida) || "", m: (p0 && p0.set_mochi) || "", seguro: false };
+    const TS = ["12 oz", "16 oz"], IDP = { "12 oz": "#knP12", "16 oz": "#knP16" };
+    const bebidas = () => C.prods.filter((p) => p.categoria === "dirty" && (p.activo || sinPublicar(p)));
+    const mochis = () => C.prods.filter((p) => p.categoria === "mochi" && (p.activo || soloStock(p)));
+    const op = (ps, sel) => `<option value="">Elegí…</option>` + ps.map((p) => `<option value="${esc(p.id)}"${p.id === sel ? " selected" : ""}>${esc(p.nombre)}${recPropia(p.id, null) || recPropia(p.id, "12 oz") || recPropia(p.id, "16 oz") ? "" : " (sin receta)"}</option>`).join("");
+    const precio = (s, t) => { const v = num(s.querySelector(IDP[t]).value); return isNaN(v) ? 0 : Math.round(v); };
+    // costo y margen en vivo de la combinación elegida
+    function previa(s) {
+      const el = s.querySelector("#knPrev"); if (!el) return;
+      if (!F.b || !F.m) { el.innerHTML = `<p class="hintp">Elegí la bebida y el mochi para ver cuánto cuesta y cuánto te queda.</p>`; return; }
+      memo = {};
+      const b = prodPor(F.b), m = prodPor(F.m);
+      const cs = TS.map((t) => costoProd({ categoria: "set", nombre: "", set_bebida: F.b, set_mochi: F.m }, t));
+      const filas = TS.map((t, i) => {
+        const c = cs[i], pr = precio(s, t), ok = !c.sinReceta.length && !c.faltan.size && c.cost != null, mg = ok && pr > 0 ? (pr - c.cost) / pr : null;
+        const q = mg != null ? pr - c.cost : null, suelto = precioDe(b, t) > 0 && precioDe(m, null) > 0 ? precioDe(b, t) + precioDe(m, null) : null;
+        return `<div class="it"><span class="t"><b>${t}</b><span>Costo ${c.cost == null ? "—" : (ok ? "" : "~") + fmtC(c.cost)}${q != null ? ` · te quedan ${q < 0 ? "−" : ""}${fmtC(Math.abs(q))}` : ""}${suelto ? ` · por separado ${fmtC(suelto)}` : ""}</span></span>
+          <span class="side kside"><span class="kpill kt-${ok ? tono(mg) : "na"}">${mg != null ? pct(mg) : ok ? "Sin precio" : "incompleto"}</span></span></div>`;
+      }).join("");
+      const sr = [...new Set(cs.flatMap((c) => c.sinReceta))], fp = [...new Set(cs.flatMap((c) => [...c.faltan]))];
+      el.innerHTML = `<div class="items">${filas}</div>${sr.length ? `<p class="hintp">Falta la receta de: ${esc(sr.join(", "))}.</p>` : ""}${fp.length ? `<p class="hintp">Faltan precios de: ${esc(fp.join(", "))}.</p>` : ""}`;
+    }
+    const draw = (s, v = {}) => {
+      const set = F.tipo === "set", pv = (t) => v[t] ?? (p0 && precioDe(p0, t) ? fmtIn(precioDe(p0, t)) : "");
+      s.innerHTML = `<div class="grab"></div><div class="sh"><h3>${p0 ? esc(p0.nombre) : set ? "Nuevo set" : "Nueva bebida"}</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
+      <form class="form" id="knf">
+        ${p0 ? "" : `<div class="fl"><span>Qué vas a crear</span><div class="seg">${[["dirty", "Bebida"], ["set", "Set"], ...(K.mochi ? [["mochi", "Mochi"]] : [])].map(([k, l]) => `<button type="button" data-kty="${k}" aria-pressed="${F.tipo === k}">${l}</button>`).join("")}</div></div>`}
+        <label class="fl"><span>Nombre</span><input id="knN" value="${esc(v.nombre ?? (p0 ? p0.nombre : ""))}" maxlength="60" autocomplete="off" placeholder="${set ? "Ej: Natsu Set" : "Ej: Pistacho Dirty"}"></label>
+        ${set ? `<div class="krow"><label class="fl"><span>Bebida</span><select id="knB">${op(bebidas(), F.b)}</select></label>
+          <label class="fl"><span>Mochi</span><select id="knM">${op(mochis(), F.m)}</select></label></div>` : ""}
+        <div class="krow">${TS.map((t) => `<label class="fl"><span>Precio ${t}</span><div class="monto"><input id="${IDP[t].slice(1)}" inputmode="numeric" autocomplete="off" value="${esc(pv(t))}" placeholder="0"></div></label>`).join("")}</div>
+        ${set ? `<div id="knPrev"></div>` : `<p class="hintp">${p0 ? "El costo sale de la receta." : "Si todavía no sabés el precio, dejalo vacío. Al guardar cargás la receta y ves el costo y el margen."}</p>`}
+        <p class="hintp">${p0 ? "Dónde se vende se elige en la receta." : "Queda sin publicar. Después elegís en la misma receta si se vende en el Local, en la web o en los dos."}</p>
+        <p class="err" id="knE" hidden></p>
+        <button class="btn solid big" type="submit">${p0 ? "Guardar" : set ? "Crear set" : "Crear y cargar la receta"}</button>
+        ${p0 && !p0.img ? `<button type="button" class="linkbtn warn" data-kbor>Eliminar</button>` : ""}
+      </form>`;
+      previa(s);
+    };
+    openSheet("", (s) => draw(s));
+    const s = $("#sheet"), err = (m) => { const e = s.querySelector("#knE"); e.textContent = m; e.hidden = false; };
+    s.oninput = (e) => { if (/^knP1/.test(e.target.id)) previa(s); };
+    s.onchange = (e) => { if (e.target.id === "knB") F.b = e.target.value; else if (e.target.id === "knM") F.m = e.target.value; else return; previa(s); };
+    s.onclick = async (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.kty) {
+        if (b.dataset.kty === "mochi") return K.mochi(null);
+        F.tipo = b.dataset.kty;
+        return draw(s, { nombre: s.querySelector("#knN").value, "12 oz": s.querySelector("#knP12").value, "16 oz": s.querySelector("#knP16").value });
+      }
+      if (b.dataset.kbor !== undefined) {
+        const en = C.prods.filter((x) => x.set_bebida === id).map((x) => x.nombre);
+        if (en.length) return err(`Está en ${en.join(", ")}: cambiale la bebida a ese set primero.`);
+        if (!F.seguro) { F.seguro = true; b.textContent = "Tocá de nuevo para eliminarlo con su receta"; return; }
+        b.disabled = true;
+        try {
+          // la receta queda archivada (oculta y suelta): una receta de producto no puede quedar sin su producto
+          const rs = fail(await sb.from("costo_recetas").select("id,nombre,rinde,rinde_unidad,merma,nota").eq("product_id", id));
+          for (const r of rs) fail(await sb.rpc("costo_receta_guardar", { p_id: r.id, p_datos: { nombre: r.nombre, tipo: "base", rinde: Number(r.rinde), rinde_unidad: r.rinde_unidad, merma: Number(r.merma), nota: r.nota || "", activo: false }, p_lineas: null, p_por: K.me() }));
+          fail(await sb.from("products").delete().eq("id", id).eq("activo", false));
+          await reload(); closeSheet(); if (K.view() === "costos") view(); toast(`${p0.nombre} eliminado`); if (K.recargar) K.recargar();
+        } catch (x) { b.disabled = false; err(x.message); }
+      }
+    };
+    s.onsubmit = async (e) => {
+      e.preventDefault(); if (!needMe()) return;
+      s.querySelector("#knE").hidden = true;
+      const set = F.tipo === "set", nombre = s.querySelector("#knN").value.trim().replace(/\s+/g, " "), p12 = precio(s, "12 oz"), p16 = precio(s, "16 oz");
+      if (!nombre) return err("Poné el nombre.");
+      if (set && (!F.b || !F.m)) return err("Elegí la bebida y el mochi.");
+      if ([p12, p16].some((v) => v < 0 || v > 10000000)) return err("Revisá los precios.");
+      const ya = C.prods.find((x) => x.id !== id && x.categoria === F.tipo && sinAcentos(x.nombre) === sinAcentos(nombre));
+      if (ya) return err(`Ya existe ${ya.nombre}${ya.activo ? "" : " (sin publicar)"}. Buscalo en Recetas.`);
+      const bt = s.querySelector("[type=submit]"), txt = bt.textContent; bt.disabled = true; bt.textContent = "Guardando…";
+      try {
+        const row = { nombre, precio_12: p12, precio_16: p16, updated_at: new Date().toISOString() };
+        if (set) Object.assign(row, { set_bebida: F.b, set_mochi: F.m });
+        let nid = id;
+        if (id) {
+          const r = fail(await sb.from("products").update(row).eq("id", id).eq("activo", false).select("id"));
+          if (!r.length) throw new Error("Ya está publicado: se cambia en Editar ficha.");
+          // la receta lleva el mismo nombre
+          if (nombre !== p0.nombre && !set) await renombrarRecetas(id, nombre);
+        } else {
+          nid = `${F.tipo}-${Date.now().toString(36)}`;
+          const orden = Math.max(0, ...C.prods.filter((x) => x.categoria === F.tipo).map((x) => Number(x.orden) || 0)) + 1;
+          fail(await sb.from("products").insert(Object.assign(row, { id: nid, categoria: F.tipo, descripcion: "", img: "", precio: 0, activo: false, agotado: false, rotativo: false, orden }, set ? { codigo: "", tema: "" } : {})));
+          C.filtro = set ? "sets" : "bebidas";
+        }
+        await reload(); if (K.recargar) K.recargar(); if (K.view() === "costos") view();
+        toast(id ? "Guardado" : `${nombre} ya está en Recetas`);
+        abrirProd(nid, null);
+      } catch (x) { bt.disabled = false; bt.textContent = txt; err(x.message); }
+    };
   }
   function resumenHTML(cost, pr, m, ok, faltan, sinRec, unidadTxt, partes) {
     const tot = partes ? Object.values(partes).reduce((a, b) => a + (b || 0), 0) : 0;
@@ -684,9 +834,11 @@ window.CajaCostos = function (K) {
         <label class="fl"><span>Nota</span><textarea id="kNo" rows="2" maxlength="400" placeholder="Ej: rinde medido el 20/11">${esc(D.d.nota)}</textarea></label>
         <p class="err" id="kerr" hidden></p>
         <div class="ksave"><button type="button" class="btn solid big" data-ksave ${E.dirty || !D.id ? "" : "disabled"}>${D.id ? (E.dirty ? "Guardar cambios" : "Sin cambios") : "Guardar receta"}</button></div>
+        ${ESP && !ctx.lp ? dondeHTML(prodPor((p || {}).id)) : ""}
         <div class="toolsrow kfoot">
           ${esProd && D.id && p && tamanos(p).length > 1 ? (() => { const otro = tamanos(p).find((t) => t !== D.d.tamano); return recDe(p.id, otro) ? "" : `<button type="button" class="ghost" data-kdup="${otro}">Copiar a ${otro}</button>`; })() : ""}
           ${esProd && p && p.categoria === "mochi" && K.esMochi && K.esMochi(p.id) ? `<button type="button" class="ghost" data-kficha>Nombre, precio y stock</button>` : ""}
+          ${esProd && p && !ctx.lp && sinPublicar(p) ? `<button type="button" class="ghost" data-kedp>Nombre y precios</button>` : ""}
           ${ctx.lp ? `<button type="button" class="ghost" data-kmano>Poner el costo a mano</button>` : ""}
           ${D.id ? `<button type="button" class="linkbtn warn" data-khide>${E.seguro ? "Tocá de nuevo para ocultarla" : "Ocultar receta"}</button>` : ""}
         </div>
@@ -697,7 +849,7 @@ window.CajaCostos = function (K) {
     const ensucia = () => { if (!E.dirty) { E.dirty = true; const b = sh().querySelector("[data-ksave]"); if (b) { b.disabled = false; b.textContent = "Guardar cambios"; } const x = sh().querySelector(".sh .x"); if (x) { x.removeAttribute("data-close"); x.setAttribute("data-kx", ""); } } };
     const leer = () => { const s = sh(); const n = s.querySelector("#kN"); if (n) D.d.nombre = n.value; const no = s.querySelector("#kNo"); if (no) D.d.nota = no.value; };
 
-    const montar = () => { openSheet("", () => {}); draw(); sh().oninput = onInput; sh().onclick = onClick; sh().onpointerdown = onDrag; };
+    const montar = () => { openSheet("", () => {}); draw(); sh().oninput = onInput; sh().onclick = onClick; sh().onpointerdown = onDrag; sh().onchange = (e) => { if (e.target.id === "kLoc") ponerLocal(ctx.p.id, e.target); }; };
     // Arrastrar un ingrediente (por la manija ⠿) a otro lugar o a otro grupo (Bebida, Foam…).
     function onDrag(e) {
       const h = e.target.closest("[data-kdrag]"); if (!h || (e.button && e.button !== 0)) return;
@@ -769,6 +921,8 @@ window.CajaCostos = function (K) {
       if (d.ki) { if (E.dirty) return toast("Guardá los cambios antes de abrir el insumo"); return insumoSheet(d.ki); }
       if (d.ksave !== undefined) return guardar();
       if (d.kficha !== undefined) { if (E.dirty) return toast("Guardá los cambios antes"); return K.mochi(ctx.p.id); }
+      if (d.kweb !== undefined) { if (E.dirty) return toast("Guardá los cambios de la receta antes"); return abrirWeb(ctx.p.id, D.d.tamano); }
+      if (d.kedp !== undefined) { if (E.dirty) return toast("Guardá los cambios antes"); return productoForm(ctx.p.id); }
       if (d.kmano !== undefined) { if (E.dirty) return toast("Guardá los cambios antes"); return localSheet(ctx.lp.id); }
       if (d.kdup) return copiarA(d.kdup);
       if (d.khide !== undefined) {
@@ -970,6 +1124,7 @@ window.CajaCostos = function (K) {
     if (d.ksf) { C.an.sf = Number(d.ksf); return view(); }
     if (d.kp) return abrirProd(d.kp, d.ktam || null);
     if (d.kmochi !== undefined) return K.mochi(d.kmochi || null);
+    if (d.kcrear !== undefined) return productoForm(null, d.kcrear || ({ sets: "set" }[C.filtro] || "dirty"));
     if (d.klp) return abrirLocal(d.klp);
     if (d.kr) return editor({ id: d.kr });
     if (d.ki) return insumoSheet(d.ki);
