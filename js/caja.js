@@ -66,7 +66,6 @@
     cuentas: [], socios: [], cats: [], saldos: [], deudas: [], movs: [], stock: [], tareas: [], compras: [],
     f: { tipo: "todos", cuenta: "todas", medio: "todos", q: "", anul: false },
     verHechas: false,
-    csel: new Set(), clug: localStorage.getItem("setto-caja-lugar") || "", cnuevo: false, cdraft: "",
     r: { modo: "semana", socio: "todos", ref: hoy(), antes: false },
   };
   const cuentaN = (id) => (S.cuentas.find((c) => c.id === id) || {}).nombre || id || "—";
@@ -211,6 +210,7 @@
     });
   }
   async function start() {
+    if (/^#compras/.test(location.hash)) return location.replace("local.html#agenda/" + location.hash.slice(1)); // links y atajos viejos
     app.innerHTML = `<div class="loading">Cargando la caja…</div>`;
     const u = (await sb.auth.getSession()).data.session;
     if (!u) return drawLogin();
@@ -224,7 +224,6 @@
     drawShell(); render();
     if (dash) dash.cargar(); // en segundo plano: márgenes y subas de insumos (aviso en Inicio y en la barra)
     if (!S.socios.some((s) => s.nombre === S.me)) whoSheet(true);
-    else if (location.hash === "#compras/voz") { history.replaceState(null, "", "#compras"); escuchar(); } // atajo "Anotar compra" del ícono
     sb.channel("caja-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "caja_movimientos" }, softReload)
       .on("postgres_changes", { event: "*", schema: "public", table: "caja_stock_mov" }, softReload)
@@ -247,7 +246,7 @@
   const SECC = [
     ["inicio", "Inicio", [["inicio", "Resumen"], ["tareas", "Tareas"]]],
     ["plata", "Plata", [["movs", "Movimientos"], ["retiros", "Retiros"], ["inversion", "Inversión"]]],
-    ["stock", "Stock", [["stock", "Lo que hay"], ["merma", "Merma"], ["compras", "Comprar"], ["costos/insumos", "Precios"]]],
+    ["stock", "Stock", [["stock", "Lo que hay"], ["merma", "Merma"], ["compras", "Lista de compras"], ["costos/insumos", "Precios"]]],
     ["recetas", "Recetas", [["costos/productos", "Productos"], ["costos/preps", "Preparaciones"]]],
     ["numeros", "Números", [["dash", "Dashboard"], ["costos/graficos", "Gráficos"], ["costos/fijos", "Costos fijos"]]],
   ];
@@ -279,14 +278,14 @@
     const dp = $("[data-pend]"); if (dp) { dp.textContent = S.pend || ""; dp.hidden = !S.pend; dp.title = `${S.pend} pedido(s) pendiente(s)`; }
     const mb = $("[data-who]"); if (mb) mb.innerHTML = `<i>${esc((S.me || "?")[0])}</i>${esc(S.me || "¿Quién sos?")}`;
     $(".fab").hidden = !["movs", "retiros", "inversion"].includes(S.view);
-    document.body.classList.remove("consel");
     const y = window.scrollY;
-    ({ inicio: vInicio, movs: vMovs, retiros: vRetiros, inversion: vInversion, costos: costos ? costos.view : vInicio, dash: dash ? dash.view : vInicio, stock: vStock, merma: merma ? merma.view : vStock, tareas: vTareas, compras: vCompras }[S.view] || vInicio)();
+    ({ inicio: vInicio, movs: vMovs, retiros: vRetiros, inversion: vInversion, costos: costos ? costos.view : vInicio, dash: dash ? dash.view : vInicio, stock: vStock, merma: merma ? merma.view : vStock, tareas: vTareas }[S.view] || vInicio)();
     window.scrollTo(0, y);
   }
   // v: una vista ("stock") o una pestaña de Costos ("costos/insumos")
   function go(v) {
     const [a, t] = v.split("/");
+    if (a === "compras") { location.href = LISTA; return; }
     if (!$("#sheet").hidden) closeSheet();
     if (a === "costos" && costos) costos.tab(t || "productos");
     if (a === "dash" && S.view === "costos" && dash) dash.invalidar();
@@ -569,7 +568,7 @@
   /* Cargar compra (js/caja-compra.js): gasto + precio + stock + lista, todo en una */
   const compra = window.CajaCompra ? window.CajaCompra({ sb, $, esc, fail, toast, openSheet, closeSheet, needMe, S, fmt, parseMoney, hoy, me: () => S.me,
     qty: (n, u) => qty(n, u), norm: (t) => stNorm(t), lugKey: (t) => lugKey(t), lugares: () => lugares(), stockDe: (item) => insId({ id: item }),
-    listo: async () => { S.csel.clear(); if (costos) costos.invalidar(); if (dash) dash.invalidar(); await loadAll(); render(); } }) : null;
+    listo: async () => { if (costos) costos.invalidar(); if (dash) dash.invalidar(); await loadAll(); render(); } }) : null;
   /* Merma y mochis en el mostrador (js/merma.js, migración 095) */
   const merma = window.SettoMerma ? window.SettoMerma({ sb, esc, fail, toast, openSheet: (h) => openSheet(h), closeSheet: () => closeSheet(), needMe: () => needMe(), me: () => S.me, hoy, vista: () => S.view, listo: () => softReload() }) : null;
   /* Dashboard (js/caja-dash.js): ventas, costo de lo vendido, ganancia por día y turno, márgenes y subas de insumos */
@@ -704,7 +703,8 @@
           <label class="fl monto"><input id="fMonto" inputmode="decimal" placeholder="0" value="${esc(D.monto)}" aria-label="Monto"></label>
           <label class="fl"><span>Detalle</span><input id="fDet" value="${esc(D.detalle)}" placeholder="${t === "entrada" ? "Ej: 3 mochis + 1 Strawberry Matcha" : t === "gasto" ? "Ej: 2 cremas en Makro" : t === "inversion" ? "Ej: Seña heladera" : t === "aporte" ? "Ej: Plata de la venta del auto" : "Opcional"}" maxlength="140"></label>
           ${t === "inversion" && !cats.length ? `<p class="err">Falta instalar la inversión en la base: corré la migración 069 en el SQL Editor.</p>` : ""}
-          ${cats.length ? `<div class="fl"><span>Categoría</span>${cChips("categoria_id", D.categoria_id, cats.map((c) => [c.id, c.nombre]))}</div>` : ""}
+          ${cats.length ? `<div class="fl"><span>Categoría</span>${cChips("categoria_id", D.categoria_id, cats.map((c) => [c.id, c.nombre])).replace(/<\/div>\s*$/, t === "gasto" ? `<button type="button" class="chip" data-set="catNueva" data-v="1" aria-pressed="${!!D.catNueva}">+ Nueva</button></div>` : "</div>")}
+            ${t === "gasto" && D.catNueva ? `<span class="cgnew"><input id="fCatN" maxlength="40" placeholder="Nombre de la categoría" aria-label="Nombre de la categoría nueva"><button type="button" class="btn" data-set="catCrear" data-v="1">Crear</button></span>` : ""}</div>` : ""}
           ${t === "gasto" && !editId && compra && ["insumos", "packaging"].includes(D.categoria_id) ? `<div class="note ok ircompra"><span>¿Compraste insumos? Cargalo como compra y se suman solos el stock y los precios.</span><button type="button" class="btn sm" data-set="acompra">Pasar a compra</button></div>` : ""}
           ${vendHtml()}
           ${campos}
@@ -770,6 +770,13 @@
     };
     openSheet("", draw);
     const sh = $("#sheet");
+    // categoría de gasto nueva (migración 098); si ya existía con ese nombre, usa esa
+    async function crearCat(n, b) {
+      if (n.trim().length < 2) return sh.querySelector("#fCatN").focus();
+      b.disabled = true;
+      try { const c = fail(await sb.rpc("caja_categoria_gasto", { p_nombre: n })); if (!S.cats.some((x) => x.id === c.id)) { S.cats.push(c); S.cats.sort((x, y) => x.orden - y.orden); } D.categoria_id = c.id; D.catNueva = false; draw(sh); toast(`Categoría ${c.nombre} lista`); }
+      catch (e) { b.disabled = false; toast(/caja_categoria_gasto/.test(e.message) ? "Falta correr la migración 098 en Supabase." : e.message); }
+    }
     sh.onclick = (e) => {
       const b = e.target.closest("[data-set]"); if (!b) return;
       D._touched = true;
@@ -781,6 +788,8 @@
       else if (k === "tipo") { if (v !== D.tipo) D.categoria_id = null; D.tipo = v; if (v !== "entrada" && porCobrar(D.cuenta_id)) D.cuenta_id = "mp"; if (D.pagador === "persona" && v !== "inversion") D.pagador = "caja"; if (v === "transferencia" && (!D.cuenta_destino_id || D.cuenta_destino_id === D.cuenta_id)) D.cuenta_destino_id = (S.cuentas.find((c) => c.id !== D.cuenta_id) || {}).id; }
       else if (k === "pagador") { D.esPersona = false; if (v.startsWith("caja:")) { D.pagador = "caja"; D.cuenta_id = v.slice(5); } else D.pagador = v; }
       else if (["verItems", "usarSuma", "vadd", "vq", "vsize", "vmochi", "vmclr"].includes(k)) vendOp(k, v);
+      else if (k === "catNueva") { D.catNueva = !D.catNueva; draw(sh); if (D.catNueva) sh.querySelector("#fCatN").focus(); return; }
+      else if (k === "catCrear") return crearCat(sh.querySelector("#fCatN").value, b);
       else if (k === "medio") { D.medio = v; D.cuenta_id = MEDIOS.find((x) => x[0] === v)[3]; }
       else { D[k] = D[k] === v && k === "categoria_id" ? null : v; if (k === "socio_id") D.esPersona = false; }
       draw(sh);
@@ -1226,7 +1235,7 @@
     stockFly[k] = d;
     try {
       fail(await sb.from("caja_stock_mov").insert(Object.assign({ item_id: item, lugar, delta: d, registro: S.me }, movDe(it || {}, d))));
-      toast(`${it ? nomDe(it) : "Stock"}: ${it && insDe(it) ? (d > 0 ? "+" : "−") + qty(Math.abs(d), uDe(it)) : sgn(d)}`);
+      toast(`${it ? nomDe(it) : "Stock"}: ${it && insDe(it) ? (d > 0 ? "+" : "−") + qty(Math.abs(d), uDe(it)) : sgn(d) + (d > 0 && S.conRec ? (S.conRec.has((it && prodDeStock(it.id) || {}).id) ? " · bajaron los insumos de su receta" : " · sin receta: no baja insumos") : "")}`);
     } catch (e) {
       if (it) it[lugar] -= d;
       if (S.view === "stock") vStock();
@@ -1463,7 +1472,9 @@
     sh.onsubmit = async (e) => { e.preventDefault(); try { fail(await sb.from("caja_tareas").update({ titulo: sh.querySelector("#tfT").value.trim(), asignada: D.asignada, prioridad: D.prioridad, updated_at: new Date().toISOString() }).eq("id", id)); closeSheet(); await loadAll(); render(); } catch (err) { toast(err.message); } };
   }
 
-  /* ---------- COMPRAS ---------- */
+  /* ---------- COMPRAS ----------
+     La lista de compras está en el Local → Agenda → Compras (js/local-cargar.js). Acá quedan los lugares, que usa Cargar compra. */
+  const LISTA = "local.html#agenda/compras";
   /* Lugares: salen de lo que ya se cargó. "makro" y "Makro" son el mismo lugar (se muestra la forma más usada). */
   const lugKey = (s) => String(s || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   function lugares() {
@@ -1471,126 +1482,7 @@
     S.compras.forEach((c) => { const k = lugKey(c.donde); if (!k) return; const e = m[k] || (m[k] = { n: 0, f: {} }); e.n++; e.f[c.donde.trim()] = (e.f[c.donde.trim()] || 0) + 1; });
     return Object.values(m).sort((a, b) => b.n - a.n).map((e) => Object.keys(e.f).sort((a, b) => e.f[b] - e.f[a])[0]);
   }
-  const lugNombre = (s) => { const k = lugKey(s); return lugares().find((l) => lugKey(l) === k) || String(s || "").trim(); };
-  /* chips para elegir lugar: los existentes + "Otro lugar" que abre un campo */
-  function lugChips(sel, nuevo, idNuevo) {
-    const ls = lugares(), k = lugKey(sel);
-    return `<div class="chips lugs"><button type="button" class="chip" data-clug="" aria-pressed="${!k && !nuevo}">Sin lugar</button>
-      ${ls.map((l) => `<button type="button" class="chip" data-clug="${esc(l)}" aria-pressed="${!nuevo && lugKey(l) === k}">${esc(l)}</button>`).join("")}
-      <button type="button" class="chip" data-clugnew aria-pressed="${!!nuevo}">+ Otro lugar</button></div>
-      ${nuevo ? `<input id="${idNuevo}" class="lugin" placeholder="Nombre del lugar. Ej: Makro" maxlength="40" value="${esc(nuevo === true ? "" : nuevo)}">` : ""}`;
-  }
-  function vCompras() {
-    const pend = S.compras.filter((c) => c.estado === "pendiente").sort((a, b) => (b.urgente - a.urgente) || (a.created_at < b.created_at ? -1 : 1));
-    const comp = S.compras.filter((c) => c.estado === "comprado").sort((a, b) => (b.comprada_at || "").localeCompare(a.comprada_at || ""));
-    S.csel = new Set([...S.csel].filter((id) => pend.some((c) => c.id === id)));
-    /* agrupado por lugar; lo que no tiene lugar va al final */
-    const grupos = {};
-    pend.forEach((c) => { const k = lugKey(c.donde); (grupos[k] || (grupos[k] = [])).push(c); });
-    const orden = Object.keys(grupos).sort((a, b) => (!a) - (!b) || grupos[b].length - grupos[a].length);
-    const nsel = S.csel.size;
-    $("#view").innerHTML = `<div class="h1row"><h1 class="h1">Lista de compras</h1><button class="btn solid" data-compra>Cargar compra</button></div>
-      <form class="addrow" id="cadd"><input id="cIt" placeholder="¿Qué falta? Ej: crema x2" maxlength="100" value="${esc(S.cdraft || "")}">${Rec ? `<button class="btn mic" type="button" data-cvoz aria-label="Dictar lo que falta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>` : ""}<button class="btn solid" type="submit">Agregar</button></form>
-      <div class="fl cluga"><span>Dónde se compra</span>${lugChips(S.clug, S.cnuevo, "cLugN")}</div>
-      <h2 class="h2">Falta comprar <small>${pend.length}</small></h2>
-      ${pend.length ? `<p class="hintp" style="margin:-4px 0 10px">Tocá el círculo de lo que compraste y cargá todo junto: hace el gasto, suma al stock y guarda los precios.</p>
-        ${orden.map((k) => { const g = grupos[k], todos = g.every((c) => S.csel.has(c.id)); return `<div class="cgrp"><div class="cgh"><b>${esc(k ? lugNombre(g[0].donde) : "Sin lugar")}</b><small>${g.length}</small>
-          <button class="more" data-cgsel="${esc(k)}">${todos ? "Ninguno" : "Elegir todos"}</button></div><div class="items">${g.map(cRow).join("")}</div></div>`; }).join("")}`
-        : `<div class="emptyc"><img src="img/mochito-run.png" alt=""><span>No falta nada.</span></div>`}
-      ${comp.length ? `<button class="ghost foldbtn" data-vercomp>${S.verComp ? "Ocultar" : "Ver"} comprados (${comp.length})</button>${S.verComp ? `<div class="items" style="margin-top:10px">${comp.slice(0, 40).map(cRow).join("")}</div>` : ""}` : ""}
-      ${nsel ? `<div class="cselbar"><div class="wrap"><div class="in"><button class="x" data-cselx aria-label="Soltar todo">×</button><b>${nsel} elegido${nsel > 1 ? "s" : ""}</b>
-        <button class="btn" data-csolo>Solo tildar</button><button class="btn solid" data-cgasto>Cargar compra</button></div></div></div>` : ""}`;
-    document.body.classList.toggle("consel", !!nsel);
-  }
-  // lo que anotó solo el stock (migración 090): cuánto hay ahora, no cuando se anotó
-  const cStock = (c) => {
-    const m = /^stock:([0-9a-f-]{36}):/i.exec(c.legacy_id || ""), i = m && S.stock.find((x) => x.id === m[1]);
-    if (!i) return c.creada_por;
-    const h = i.cafe + i.produ, n = nomDe(i), de = lugKey(n) === lugKey(c.item) ? "" : " de " + n;
-    return h <= 0 ? `no queda${de}` : poco(i) ? `quedan ${sfmt(i, h)}${de}` : `ya hay ${sfmt(i, h)}${de}`;
-  };
-  function cRow(c) {
-    const done = c.estado === "comprado", sel = !done && S.csel.has(c.id);
-    const sub = [c.cantidad, done ? c.donde : null, done ? `comprado por ${c.comprada_por || ""}${c.comprada_at ? " " + cuando(c.comprada_at) : ""}` : cStock(c), done && c.movimiento_id ? "gasto cargado" : null].filter(Boolean).join(" · ");
-    return `<div class="it ${done ? "done" : ""} ${sel ? "sel" : ""}"><button class="ck ${done || sel ? "on" : ""}" data-cck="${c.id}" aria-pressed="${sel}" aria-label="${done ? "Volver a la lista" : sel ? "Soltar" : "Elegir"}">${done || sel ? "✓" : ""}</button>
-      <button class="t" data-copen="${c.id}"><b>${esc(c.item)}</b><span>${esc(sub)}</span></button>${c.urgente && !done ? '<span class="pri urg">Urgente</span>' : ""}</div>`;
-  }
-  function compraSheet(id) {
-    const c = S.compras.find((x) => x.id === id);
-    const L = { sel: c.donde || "", nuevo: false };
-    const keep = (sh) => ({ i: sh.querySelector("#ceI").value, c: sh.querySelector("#ceC").value, u: sh.querySelector("#ceU").checked, n: (sh.querySelector("#ceLN") || {}).value });
-    const draw = (sh, v) => {
-      sh.innerHTML = `<div class="grab"></div><div class="sh"><h3>Editar</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <form class="form" id="cef"><label class="fl"><span>Qué</span><input id="ceI" value="${esc(v.i)}" maxlength="100"></label>
-      <label class="fl"><span>Cantidad</span><input id="ceC" value="${esc(v.c)}" maxlength="30"></label>
-      <div class="fl"><span>Dónde</span>${lugChips(L.sel, L.nuevo ? (v.n || true) : false, "ceLN")}</div>
-      <label class="checks" style="font-weight:600"><input type="checkbox" id="ceU" ${v.u ? "checked" : ""} style="width:auto"> Urgente</label>
-      <button class="btn solid big" type="submit">Guardar</button><button type="button" class="btn danger" data-cquit="${c.id}">Quitar de la lista</button></form>`;
-    };
-    openSheet("", (sh) => {
-      draw(sh, { i: c.item, c: c.cantidad || "", u: c.urgente });
-      sh.onclick = (e) => {
-        const b = e.target.closest("[data-clug],[data-clugnew]"); if (!b) return;
-        const v = keep(sh);
-        if (b.dataset.clugnew !== undefined) { L.nuevo = true; draw(sh, v); sh.querySelector("#ceLN").focus(); return; }
-        L.nuevo = false; L.sel = b.dataset.clug; draw(sh, v);
-      };
-      sh.onsubmit = async (e) => {
-        e.preventDefault();
-        const donde = L.nuevo ? lugNombre(sh.querySelector("#ceLN").value) : L.sel;
-        try { fail(await sb.from("caja_compras").update({ item: sh.querySelector("#ceI").value.trim(), cantidad: sh.querySelector("#ceC").value.trim() || null, donde: donde.trim() || null, urgente: sh.querySelector("#ceU").checked }).eq("id", id)); closeSheet(); await loadAll(); render(); } catch (err) { toast(err.message); }
-      };
-    });
-  }
-  /* por voz: el micrófono del navegador (Chrome de Android) dicta, SettoVoz lo separa en ítems y se confirman antes de cargar */
-  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  function escuchar() {
-    if (!Rec) return toast("Este navegador no dicta: usá el micrófono del teclado");
-    if (!needMe()) return;
-    const r = new Rec(); r.lang = "es-AR"; r.interimResults = true; r.maxAlternatives = 1;
-    let fin = "";
-    openSheet(`<div class="sh"><h3>Te escucho…</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <p class="vozlive" id="vozT">Decí lo que falta. Ej: "crema por dos y azúcar en Makro, urgente"</p>`);
-    r.onresult = (e) => { fin = [...e.results].map((x) => x[0].transcript).join(" "); const t = $("#vozT"); if (t) t.textContent = fin; };
-    r.onerror = (e) => { if ($("#vozT")) { closeSheet(); toast(e.error === "not-allowed" ? "Dale permiso al micrófono para dictar" : e.error === "no-speech" ? "No escuché nada, probá de nuevo" : "No pude escuchar (" + e.error + ")"); } };
-    r.onend = () => { if (!$("#vozT")) return; if (!fin.trim()) return closeSheet(); vozSheet(fin); };
-    $("#sheet").querySelector("[data-close]").addEventListener("click", () => { try { r.abort(); } catch (_) {} });
-    try { r.start(); } catch (_) { closeSheet(); toast("Tocá el micrófono para dictar"); }
-  }
-  function vozSheet(texto) {
-    const its = SettoVoz.parse(texto, lugares()).map((x) => ({ ...x, donde: x.donde || S.clug }));
-    if (!its.length) { closeSheet(); return toast("No entendí qué falta, probá de nuevo"); }
-    openSheet(`<div class="sh"><h3>¿Lo anoto así?</h3><button class="x" data-close aria-label="Cerrar">×</button></div>
-      <p class="hintp" style="margin:0 0 10px">Escuché: "${esc(texto)}". Corregí lo que haga falta.</p>
-      <form class="form" id="vozf">${its.map((x, i) => `<div class="vozit"><input name="i${i}" value="${esc(x.item)}" maxlength="100" aria-label="Qué">
-        <input name="c${i}" value="${esc(x.cantidad || "")}" maxlength="30" placeholder="Cant." aria-label="Cantidad">
-        <input name="d${i}" value="${esc(x.donde)}" maxlength="40" placeholder="Dónde" aria-label="Dónde">
-        <label class="checks"><input type="checkbox" name="u${i}" ${x.urgente ? "checked" : ""} style="width:auto"> Urgente</label></div>`).join("")}
-      <button class="btn solid big" type="submit">Agregar ${its.length > 1 ? its.length + " cosas" : "a la lista"}</button><button type="button" class="btn" data-cvoz>Dictar de nuevo</button></form>`, (sh) => {
-      sh.onsubmit = async (e) => {
-        e.preventDefault(); const f = e.target;
-        const rows = its.map((_, i) => ({ item: f["i" + i].value.trim(), cantidad: f["c" + i].value.trim() || null, donde: f["d" + i].value.trim() ? lugNombre(f["d" + i].value) : null, urgente: f["u" + i].checked, creada_por: S.me })).filter((x) => x.item);
-        if (!rows.length) return closeSheet();
-        try { fail(await sb.from("caja_compras").insert(rows)); closeSheet(); await loadAll(); render(); toast(rows.length > 1 ? `Anoté ${rows.length} cosas` : "Anotado"); } catch (err) { toast(err.message); }
-      };
-    });
-  }
-  /* varios elegidos → un solo gasto (o solo tildarlos) */
-  async function marcarComprados(ids, movId) {
-    fail(await sb.from("caja_compras").update({ estado: "comprado", comprada_por: S.me, comprada_at: new Date().toISOString(), movimiento_id: movId || null }).in("id", ids));
-    S.csel.clear();
-  }
-  function gastoElegidos() {
-    if (!needMe()) return;
-    const ids = [...S.csel], cs = S.compras.filter((c) => ids.includes(c.id));
-    if (!cs.length) return;
-    if (compra) return compra.abrir({ compras: cs });
-    const ls = [...new Set(cs.map((c) => lugKey(c.donde)).filter(Boolean))];
-    const items = cs.map((c) => c.item + (c.cantidad ? " x" + c.cantidad : "")).join(", ");
-    let detalle = (ls.length === 1 ? lugNombre(cs.find((c) => c.donde).donde) + ": " : "") + items;
-    if (detalle.length > 140) detalle = detalle.slice(0, 137).replace(/,?\s*\S*$/, "") + "…";
-    movForm({ tipo: "gasto", detalle }, null, (movId) => marcarComprados(ids, movId));
-  }
+
 
   /* ---------- eventos ---------- */
   document.addEventListener("click", async (e) => {
@@ -1652,36 +1544,6 @@
     if (d.topen) return tareaSheet(d.topen);
     if (d.tarch) { try { fail(await sb.from("caja_tareas").update({ estado: "archivada", updated_at: new Date().toISOString() }).eq("id", d.tarch)); closeSheet(); await loadAll(); render(); toast("Archivada"); } catch (err) { toast(err.message); } return; }
     if (d.verhechas !== undefined) { S.verHechas = !S.verHechas; return render(); }
-    /* compras */
-    if (d.cck) {
-      const c = S.compras.find((x) => x.id === d.cck);
-      if (c.estado === "comprado") { try { fail(await sb.from("caja_compras").update({ estado: "pendiente", comprada_por: null, comprada_at: null, movimiento_id: null }).eq("id", c.id)); await loadAll(); render(); } catch (err) { toast(err.message); } return; }
-      if (S.csel.has(c.id)) S.csel.delete(c.id); else S.csel.add(c.id);
-      return render();
-    }
-    if (d.cgsel !== undefined) {
-      const g = S.compras.filter((c) => c.estado === "pendiente" && lugKey(c.donde) === d.cgsel), todos = g.every((c) => S.csel.has(c.id));
-      g.forEach((c) => (todos ? S.csel.delete(c.id) : S.csel.add(c.id)));
-      return render();
-    }
-    if (d.cselx !== undefined) { S.csel.clear(); return render(); }
-    if (d.cgasto !== undefined) return gastoElegidos();
-    if (d.csolo !== undefined) {
-      if (!needMe()) return;
-      const n = S.csel.size;
-      try { await marcarComprados([...S.csel], null); toast(n > 1 ? `${n} tildados` : "Tildado"); await loadAll(); render(); } catch (err) { toast(err.message); }
-      return;
-    }
-    if (S.view === "compras" && !b.closest("#sheet") && (d.clug !== undefined || d.clugnew !== undefined)) {
-      S.cdraft = $("#cIt").value;
-      if (d.clugnew !== undefined) { S.cnuevo = true; render(); $("#cLugN").focus(); return; }
-      S.cnuevo = false; S.clug = d.clug; try { localStorage.setItem("setto-caja-lugar", S.clug); } catch (_) {}
-      render(); return;
-    }
-    if (d.copen) return compraSheet(d.copen);
-    if (d.cquit) { try { fail(await sb.from("caja_compras").update({ estado: "quitada" }).eq("id", d.cquit)); closeSheet(); await loadAll(); render(); toast("Quitado de la lista"); } catch (err) { toast(err.message); } return; }
-    if (d.vercomp !== undefined) { S.verComp = !S.verComp; return render(); }
-    if (d.cvoz !== undefined) return escuchar();
   });
   document.addEventListener("input", (e) => { if (e.target.id === "mq") { S.f.q = e.target.value; const p = e.target.selectionStart; render(); const i = $("#mq"); i.focus(); i.setSelectionRange(p, p); } });
   document.addEventListener("submit", async (e) => {
@@ -1690,33 +1552,9 @@
       const v = $("#tTit").value.trim(); if (!v) return;
       try { fail(await sb.from("caja_tareas").insert({ titulo: v, asignada: NT.asignada, prioridad: NT.prioridad, creada_por: S.me })); await loadAll(); render(); $("#tTit").focus(); } catch (err) { toast(err.message); }
     }
-    if (e.target.id === "cadd") {
-      e.preventDefault(); if (!needMe()) return;
-      const raw = $("#cIt").value.trim(); if (!raw) return;
-      /* lugar: el chip elegido (o el nuevo escrito). Sigue andando el viejo "crema · Makro" */
-      let [item, donde] = raw.split(/\s*[·•@]\s*/).map((s) => s.trim());
-      if (!donde && S.cnuevo) donde = ($("#cLugN") || {}).value || "";
-      if (!donde && !S.cnuevo) donde = S.clug;
-      donde = donde ? lugNombre(donde) : "";
-      let cantidad = null; const m = item.match(/^(.*?)\s+x\s*(\S+)$/i); if (m) { item = m[1]; cantidad = m[2]; }
-      try {
-        fail(await sb.from("caja_compras").insert({ item, cantidad, donde: donde || null, creada_por: S.me }));
-        S.cdraft = ""; if (donde) { S.clug = donde; S.cnuevo = false; try { localStorage.setItem("setto-caja-lugar", donde); } catch (_) {} }
-        await loadAll(); render(); $("#cIt").focus();
-      } catch (err) { toast(err.message); }
-    }
-  });
-  document.addEventListener("keydown", (e) => {
-    /* Enter en "Otro lugar": queda elegido; si ya hay algo escrito arriba, lo agrega */
-    if (e.key === "Enter" && e.target.id === "cLugN") {
-      e.preventDefault(); const v = e.target.value.trim(); if (!v) return;
-      if ($("#cIt").value.trim()) return $("#cadd").requestSubmit();
-      S.clug = lugNombre(v); S.cnuevo = false; S.cdraft = ""; try { localStorage.setItem("setto-caja-lugar", S.clug); } catch (_) {}
-      render(); $("#cIt").focus(); return;
-    }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#sheet").hidden && $("#sheet").querySelector("[data-close]")) { closeSheet(); } });
 
-  window.addEventListener("hashchange", () => { const v = location.hash.slice(1).split("/")[0]; if (v && v !== S.view) { S.view = v; render(); } });
+  window.addEventListener("hashchange", () => { const v = location.hash.slice(1).split("/")[0]; if (v === "compras") return go(v); if (v && v !== S.view) { S.view = v; render(); } });
   start();
 })();

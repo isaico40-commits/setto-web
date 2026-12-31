@@ -4,6 +4,7 @@
     Las que no son de todos los días y quedaron sin hacer aparecen hoy en "Quedó pendiente".
   - Tareas a mano: son las mismas de Caja → Tareas (caja_tareas), con fecha opcional en "vence".
   - Equipo (agenda_turnos): horario previsto y botón Entré / Salí. Se corrige libre; no suma horas ni reparte plata.
+  - Compras (#agenda/compras): la lista de compras, en js/local-cargar.js.
   Usa lo que expone js/local.js en window.SettoLocal.
 */
 (function () {
@@ -16,7 +17,7 @@
   // dónde se hace cada tarea: [texto del botón, atributo o link]
   const ACCION = {
     reponer: ["Reponer", "data-repo"], comandas: ["Ver comandas", 'data-go="hoy"'], membresias: ["Ver envíos", 'data-go="membresias"'],
-    mochis: ["Stock", "caja.html#stock"], stock: ["Stock", "caja.html#stock"], compras: ["Lista", "caja.html#compras"], caja: ["Caja", "caja.html#inicio"], preps: ["Recetas", "caja.html#costos/preps"],
+    mochis: ["Cargar tanda", 'data-cargar="prod"'], stock: ["Stock", "caja.html#stock"], compras: ["Lista", 'data-agsub="compras"'], caja: ["Caja", "caja.html#inicio"], preps: ["Recetas", "caja.html#costos/preps"],
   };
   const LARGO = 16 * 3600e3; // adentro hace más de 16 h = se olvidó de marcar la salida
 
@@ -72,7 +73,7 @@
   }
   const recargar = () => { clearTimeout(reT); reT = setTimeout(refrescar, 250); };
   // no redibuja mientras hay una hoja abierta o se está escribiendo una tarea
-  function pintar() { L.badges(); if (S.view === "agenda" && $("#sheet").hidden && !(document.activeElement && document.activeElement.id === "agTit")) view(); }
+  function pintar() { L.badges(); if (A.sub === "compras") return; if (S.view === "agenda" && $("#sheet").hidden && !(document.activeElement && document.activeElement.id === "agTit")) view(); }
 
   /* ---------- cuentas ---------- */
   const hecha = (f, k) => A.hechas.find((x) => x.fija_id === f.id && x.dia === k);
@@ -145,8 +146,14 @@
       : `<button class="btn sm${ab ? " solid" : ""}" data-agmarca="${esc(s.id)}" ${A.busy.has(s.id) ? "disabled" : ""}>${ab ? "Salí" : "Entré"}</button>`;
     return `<li class="${ab && k === A.hoy ? "in" : ""}"><i class="agav">${esc(s.nombre[0])}</i><div><b>${esc(s.nombre)}</b>${mios.map(linea).join("") || `<span class="muted">${k < A.hoy ? "Sin turno anotado" : "Sin turno"}</span>`}</div><button class="agplus" data-agturnew="${esc(s.id)}" aria-label="Agregar turno de ${esc(s.nombre)}">＋</button>${btn}</li>`;
   }
+  /* dos secciones: el calendario y la lista de compras (js/local-cargar.js) */
+  const tabs = () => { const n = window.SettoCargar ? window.SettoCargar.n() : 0; return `<div class="chips agmodo agsub" role="group" aria-label="Secciones de la agenda">${[["", "Calendario"], ["compras", "Compras"]].map(([k, l]) => `<button data-agsub="${k}" aria-pressed="${A.sub === k}">${l}${k && n ? ` <b class="num">${n}</b>` : ""}</button>`).join("")}</div>`; };
+  const leerHash = () => { A.sub = /^#agenda\/compras/.test(location.hash) && window.SettoCargar ? "compras" : ""; };
+  const sub = () => (A.sub ? "/" + A.sub : "");
+  function ir(k) { A.sub = k; if (S.view !== "agenda") return L.go("agenda"); history.replaceState(null, "", "#agenda" + sub()); view(); window.scrollTo(0, 0); }
   function view() {
     const v = $("#view"); if (!v) return;
+    if (A.sub === "compras") return window.SettoCargar.vista();
     if (!A.ok) { v.innerHTML = `<div class="loading">Cargando la agenda…</div>`; return; }
     if (A.falta) { v.innerHTML = `<div class="wrap agenda"><h1 class="h1">Agenda</h1><p class="muted">Para usarla falta correr <b>supabase/migrations/094_local_agenda.sql</b> en Supabase.</p></div>`; return; }
     if (A.err) { v.innerHTML = `<div class="wrap agenda"><h1 class="h1">Agenda</h1><p class="muted">No pude cargarla: ${esc(A.err)} <button class="linkbtn" data-agre>Reintentar</button></p></div>`; return; }
@@ -156,6 +163,7 @@
     const lun = lunes(k), hayPlan = A.turnos.some((t) => t.dia >= lun && t.dia <= mas(lun, 6) && t.de), habia = A.turnos.some((t) => t.dia >= mas(lun, -7) && t.dia < lun && t.de);
     const y = window.scrollY;
     v.innerHTML = `<div class="wrap agenda">
+      ${tabs()}
       <div class="agh"><h1 class="h1">Agenda</h1>
         <div class="chips agmodo">${[["semana", "Semana"], ["mes", "Mes"]].map(([m, l]) => `<button data-agmodo="${m}" aria-pressed="${A.modo === m}">${l}</button>`).join("")}</div>
         <div class="agnav"><button class="icbtn" data-agmov="-1" aria-label="${A.modo} anterior">‹</button><b>${esc(tit)}</b><button class="icbtn" data-agmov="1" aria-label="${A.modo} siguiente">›</button>${k !== A.hoy ? `<button class="btn sm" data-agdia="${A.hoy}">Hoy</button>` : ""}</div></div>
@@ -283,6 +291,7 @@
   document.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
     const d = b.dataset;
+    if (d.agsub !== undefined) return ir(d.agsub);
     if (d.agre !== undefined) return refrescar();
     if (d.agdia) { const antes = rango().join(); A.dia = d.agdia; view(); if (rango().join() !== antes) refrescar(); return; }
     if (d.agmodo) { A.modo = d.agmodo; try { localStorage.setItem("setto-agenda-modo", A.modo); } catch (_) {} view(); return refrescar(); }
@@ -332,9 +341,12 @@
     } catch (err) { toast(err.message); b.disabled = false; }
   });
 
+  leerHash();
   window.SettoAgenda = {
-    view, pendientes, refrescar,
+    view, pendientes, refrescar, tabs, sub, ir, leerHash,
     init() {
+      if (window.SettoCargar) window.SettoCargar.init();
+      if (/^#agenda\/compras\/voz/.test(location.hash)) { history.replaceState(null, "", "#agenda/compras"); setTimeout(window.SettoCargar.dictar, 0); } // atajo "Anotar compra" del ícono
       refrescar();
       const ch = sb.channel("local-agenda");
       ["agenda_fijas", "agenda_hechas", "agenda_turnos", "caja_tareas"].forEach((table) => ch.on("postgres_changes", { event: "*", schema: "public", table }, recargar));

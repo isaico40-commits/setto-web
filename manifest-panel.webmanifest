@@ -13,6 +13,6 @@
     { "src": "/img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Anotar compra por voz", "short_name": "Anotar compra", "url": "/caja#compras/voz", "icons": [{ "src": "/img/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "Anotar compra por voz", "short_name": "Anotar compra", "url": "/local#agenda/compras/voz", "icons": [{ "src": "/img/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }
