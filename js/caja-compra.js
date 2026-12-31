@@ -87,7 +87,7 @@ window.CajaCompra = function (K) {
     const boton = () => { const b = sh().querySelector("[type=submit]"); if (b) b.disabled = !D.L.length || (D.pago !== "sin" && !(parseMoney(D.total) > 0)); };
     function draw() {
       const sin = D.pago === "sin", ctas = S.cuentas.filter((c) => c.activa && !c.por_cobrar), socs = S.socios.filter((s) => s.activo);
-      const pago = (v, l) => `<button type="button" class="chip" data-cpago="${esc(v)}" aria-pressed="${D.pago === v}">${esc(l)}</button>`;
+      const pago = (v, l) => `<button type="button" class="chip" data-ccpago="${esc(v)}" aria-pressed="${D.pago === v}">${esc(l)}</button>`;
       if (D.auto) D.total = suma() ? plata(suma()) : "";
       const y = sh().scrollTop;
       sh().innerHTML = `<div class="grab"></div><div class="sh"><h3>Cargar compra</h3><button class="x" ${D.tocado ? "data-csalir" : "data-close"} aria-label="Cerrar">×</button></div>
@@ -131,7 +131,7 @@ window.CajaCompra = function (K) {
       if (d.clista) { const c = S.compras.find((x) => x.id === d.clista); return suma1(linea({ ins: insumoDe(c), nombre: c.item, compra: c.id })); }
       if (d.cnuevo !== undefined) { const n = D.q.trim().replace(/\s+/g, " ").slice(0, 60); return suma1(linea({ nuevo: { nombre: n[0].toUpperCase() + n.slice(1), tipo: "materia", unidad: "g" }, nombre: n[0].toUpperCase() + n.slice(1) })); }
       if (d.csuelto !== undefined) return suma1(linea({ nombre: D.q.trim().slice(0, 60) }));
-      if (d.cpago) { D.pago = d.cpago; toca(); return draw(); }
+      if (d.ccpago) { D.pago = d.ccpago; toca(); return draw(); }
       if (d.cauto !== undefined) { D.auto = true; return draw(); }
       if (d.cl) {
         const i = +b.closest(".cl").dataset.i, l = D.L[i]; D.tocado = true;

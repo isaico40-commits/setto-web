@@ -20,6 +20,7 @@
     Caja → Cargar compra (caja_compra_cargar, migración 091): stock, gasto y precio en un solo paso. Lista en REPO_ITEMS.
     Si quedaban menos de los que figuran, se elige si se tiraron (va a la merma) o si estaba mal contado.
     Las otras dos pestañas, Mostrador (mochis a la vista y congelados) y Merma, están en js/merma.js (migración 095).
+  - "Cargar" (js/local-cargar.js, migración 098) junta todo: compra de insumos, otro gasto, mochis hechos y lo de "Reponer".
 */
 (function () {
   const cfg = window.SETTO_CONFIG || {};
@@ -59,7 +60,7 @@
   const vueltoDe = (c) => c.paga_con - (dividida(c) ? partesDe(c).filter((x) => x.medio === "efectivo").reduce((a, x) => a + x.monto, 0) : c.total);
   const CATS_BASE = [["sets", "Sets"], ["dirty", "Dirty"], ["caliente", "Cafetería caliente"], ["smoothies", "Smoothies"], ["licuados", "Licuados"], ["limonadas", "Limonadas"], ["milkshakes", "Milkshakes"], ["mochis", "Mochis"], ["promos", "Promos"], ["comida", "Para comer"], ["extras", "Extras"], ["otros", "Otros"]];
   const VISTAS = ["tickear", "pedidos", "hoy", "agenda", "membresias"];
-  const vistaDe = (h) => (h === "barra" ? "pedidos" : VISTAS.includes(h) ? h : null);
+  const vistaDe = (h) => { const v = h.split("/")[0]; return v === "barra" ? "pedidos" : VISTAS.includes(v) ? v : null; }; // "#agenda/compras" es la agenda en su lista de compras
   const S = {
     me: (() => { try { return localStorage.getItem("setto-caja-yo") || ""; } catch (_) { return ""; } })(),
     view: vistaDe(location.hash.slice(1)) || "tickear",
@@ -326,6 +327,8 @@
       app.innerHTML = `<div class="loginwrap"><div class="loginbox"><h1 class="ph1">Falta activar el local</h1><p>La base todavía no tiene las comandas. Corré <b>supabase/migrations/058_local_comandas.sql</b> en el SQL Editor de Supabase.</p><p class="err">${esc(e.message === "FALTA_058" ? "No existe la tabla comandas" : e.message)}</p></div></div>`;
       return;
     }
+    // la agenda y "Cargar" son scripts que van después de este: con datos rápidos podían no estar todavía
+    if (document.readyState === "loading") await new Promise((ok) => document.addEventListener("DOMContentLoaded", ok, { once: true }));
     drawShell(); render();
     if (!S.socios.some((s) => s.nombre === S.me)) whoSheet(true);
     sb.channel("local-live").on("postgres_changes", { event: "*", schema: "public", table: "comandas" }, softReload).subscribe();
@@ -344,7 +347,7 @@
         <nav class="appsw" aria-label="Cambiar de app"><a href="panel.html">Pedidos</a><a href="caja.html">Caja</a><a href="local.html" aria-current="page">Local</a></nav>
         <nav class="lviews" role="tablist">${[["tickear", "Tickear"], ["pedidos", "Pedidos"], ["hoy", "Hoy"], ["agenda", "Agenda"], ["membresias", "Membresías"]].map(([k, l]) => `<button role="tab" data-go="${k}">${l}<span class="n" data-n="${k}" hidden></span>${k === "membresias" ? `<span class="n ren" data-n="mren" hidden></span>` : ""}</button>`).join("")}</nav>
         <span class="sp"></span>
-        <button class="btn sm repobtn" data-repo title="Lo que trajo el proveedor, mochis en el mostrador y merma"><i class="masic">＋ </i>Reponer</button>
+        <button class="btn sm repobtn" data-cargar title="Compras, otros gastos, mochis hechos, proveedor, mostrador y merma"><i class="masic">＋ </i>Cargar</button>
         <button class="btn sm clubbtn" data-clubnew title="Sumar a alguien al Setto Club"><i class="masic">＋ </i>Club</button>
         <button class="icbtn" data-cfg title="Impresión y factura" aria-label="Configurar impresión y factura">🖨</button>
         <button class="mebtn" data-who><i>${esc((S.me || "?")[0])}</i><span>${esc(S.me || "¿Quién sos?")}</span></button>
@@ -366,7 +369,7 @@
   /* la Agenda (calendario, tareas y turnos) vive en js/local-agenda.js */
   function vAgenda() { if (window.SettoAgenda && !(document.activeElement && document.activeElement.id === "agTit")) window.SettoAgenda.view(); }
   function agendaBadge() { const n = window.SettoAgenda ? window.SettoAgenda.pendientes() : 0, el = $('[data-n="agenda"]'); if (el) { el.textContent = n; el.hidden = !n; el.title = `${n} tareas de hoy sin hacer`; } }
-  function go(v) { closeMenu(); S.view = v; history.replaceState(null, "", "#" + v); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); if (v === "membresias" && M.cargado) loadMembresias().then(() => { if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }); }
+  function go(v) { closeMenu(); S.view = v; history.replaceState(null, "", "#" + v + (v === "agenda" && window.SettoAgenda ? window.SettoAgenda.sub() : "")); if (v === "pedidos") S.comandas.forEach((c) => S.vistas.add(c.id)); render(); window.scrollTo(0, 0); if (v !== "tickear") softReload(); if (v === "membresias" && M.cargado) loadMembresias().then(() => { if (S.view === "membresias" && $("#sheet").hidden) vMembresias(); }); }
 
   /* ---------- TICKEAR ---------- */
   function tileHtml(p) {
@@ -1594,8 +1597,9 @@
   }
 
   /* ---------- hojas ---------- */
-  function openSheet(html) { const sh = $("#sheet"); sh.innerHTML = `<div class="grab"></div>${html}`; sh.hidden = false; $("#sheetBg").hidden = false; document.body.classList.add("sheet-on"); }
-  function closeSheet() { N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; V = null; K = null; R = null; }
+  const sinManejadores = (sh) => { sh.onclick = sh.oninput = sh.onsubmit = sh.onchange = sh.onkeydown = null; }; // los que ponen js/caja-compra.js y js/local-cargar.js
+  function openSheet(html) { const sh = $("#sheet"); sinManejadores(sh); sh.innerHTML = `<div class="grab"></div>${html}`; sh.hidden = false; $("#sheetBg").hidden = false; document.body.classList.add("sheet-on"); }
+  function closeSheet() { sinManejadores($("#sheet")); N = null; MA = null; delete $("#sheet").dataset.mid; $("#sheet").hidden = true; $("#sheetBg").hidden = true; $("#sheet").innerHTML = ""; delete $("#sheet").dataset.pk; document.body.classList.remove("sheet-on"); O = null; C = null; L = null; V = null; K = null; R = null; }
   function whoSheet(first) {
     openSheet(`<div class="sh"><h3>¿Quién atiende?</h3>${first ? "" : '<button class="x" data-close aria-label="Cerrar">✕</button>'}</div>
       <p class="muted">Queda guardado en este dispositivo (es el mismo de la Caja). Las comandas y los cobros figuran a tu nombre.</p>
@@ -1848,8 +1852,8 @@
       b.disabled = true; const c = await rpc("local_anular", { p_id: d.anular, p_motivo: mot.trim(), p_quien: S.me }, (x) => `#${x.numero} anulada`); if (c) { closeSheet(); render(); if (arcaOn() && c.nc_estado === "pendiente") emitirFactura(c); } else b.disabled = false; return;
     }
   });
-  window.addEventListener("hashchange", () => { const v = vistaDe(location.hash.slice(1)); if (v && v !== S.view) go(v); });
+  window.addEventListener("hashchange", () => { const v = vistaDe(location.hash.slice(1)); if (v === "agenda" && window.SettoAgenda) window.SettoAgenda.leerHash(); if (v && v !== S.view) go(v); else if (v === "agenda") render(); });
 
-  window.SettoLocal = { sb, S, esc, toast, openSheet, closeSheet, fail, needMe, hoy, hora, badges: agendaBadge };
+  window.SettoLocal = { go, sb, S, esc, toast, openSheet, closeSheet, fail, needMe, hoy, hora, badges: agendaBadge, merma, proveedor: () => repoSheet(), costos: () => { G.at = 0; if (S.view === "hoy") render(); } };
   start();
 })();

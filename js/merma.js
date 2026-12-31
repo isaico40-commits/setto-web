@@ -137,7 +137,7 @@ window.SettoMerma = function (X) {
       <p class="muted">Poné cuántos hay a la vista de cada uno. El resto queda como congelado. Cada venta los baja primero del mostrador.</p>
       <div class="wm-most"><span><b class="num">${en}</b> en mostrador</span><span><b class="num">${P.l.reduce((a, x) => a + x.tot, 0) - en}</b> congelados</span></div>
       <div class="wm-list">${con.map((x) => filaMost(x, P.l.indexOf(x))).join("") || `<p class="muted">No hay mochis en el stock.</p>`}</div>
-      ${sin.length ? `<p class="wm-nota">Sin stock: ${sin.map((x) => esc(x.nombre.replace(/^mochi\s+/i, ""))).join(", ")}. La producción se suma en <a href="caja.html#stock">Caja → Stock</a>.</p>` : ""}
+      ${sin.length ? `<p class="wm-nota">Sin stock: ${sin.map((x) => esc(x.nombre.replace(/^mochi\s+/i, ""))).join(", ")}. ${X.proveedor ? `Si hiciste una tanda, <button type="button" class="linkbtn" data-cargar="prod">cargala acá</button>.` : `La producción se suma en <a href="caja.html#stock">Caja → Stock</a>.`}</p>` : ""}
       <div class="wm-pie" id="wmPie">${pieMost()}</div>`);
   }
   async function guardarMost() {

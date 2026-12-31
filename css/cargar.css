@@ -1,0 +1,99 @@
+/* Cargar compra (js/caja-compra.js): lo usan la Caja y el Local */
+.cls{display:grid;gap:10px}
+.cl{background:var(--card);border:1.5px solid color-mix(in srgb,var(--turquesa) 25%,transparent);border-radius:16px;padding:10px 12px;display:grid;gap:8px}
+.clt{display:flex;align-items:center;gap:8px}
+.clt b{flex:1;min-width:0}
+.clt .x{border:0;background:none;font-size:1.3rem;line-height:1;width:30px;height:30px;color:var(--ink-2)}
+.clnv{display:grid;gap:6px}
+.clf{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.1fr);gap:10px;align-items:end}
+.clf.suelto{grid-template-columns:auto minmax(0,1fr)}
+.clf .fl{margin:0;min-width:0}
+.clf .fl>span:first-child{font-size:.74rem;white-space:nowrap}
+.clf .vq{gap:4px}
+.clf .vq input{width:40px;text-align:center;padding:7px 2px;font-size:.95rem;border-radius:10px}
+.clf .vq button{width:30px;height:30px}
+.cltr{display:flex;gap:4px;align-items:center}
+.cltr input{width:100%;min-width:0;padding:7px 8px;font-size:.95rem;text-align:right;border-radius:10px}
+.cltr select{width:auto;padding:7px 4px;font-size:.88rem;border-radius:10px}
+.cltr i{font-style:normal;color:var(--ink-2);font-size:.88rem}
+.clf .vp input{width:100%;min-width:0;padding:7px 8px}
+.cctot input{width:100%!important;font-size:1.3rem!important;font-weight:700;padding:9px 12px!important}
+.cl .hintp{margin:0}
+.cl .sube{color:var(--tachado);font-weight:600}
+.cl .baja{color:var(--turquesa);font-weight:600}
+.clb{display:grid;gap:8px}
+.clb .search{margin:0}
+.clb .chips{margin-top:6px}
+.clh{font-weight:600;color:var(--ink-2);display:block;margin-top:4px}
+.clnew{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+@media (max-width:400px){.clf{grid-template-columns:auto minmax(0,1fr)}.clf:not(.suelto) label:last-child{grid-column:1/-1}}
+
+/* Local: lo básico de los formularios de la Caja, solo dentro de las hojas */
+.lsheet .form{display:grid;gap:14px}
+.lsheet .fl{display:grid;gap:6px}
+.lsheet .fl>span:first-child{font-size:.78rem;font-weight:700;color:var(--ink-2)}
+.lsheet .fl input,.lsheet .fl select,.lsheet .search,.cgnew input{font:inherit;font-size:1rem;color:var(--ink);background:var(--card);border:1.5px solid color-mix(in srgb,var(--turquesa) 50%,transparent);border-radius:14px;padding:11px 12px;width:100%;min-width:0}
+.lsheet .fl input:focus,.lsheet .fl select:focus,.lsheet .search:focus{outline:none;border-color:var(--turquesa);box-shadow:0 0 0 3px color-mix(in srgb,var(--turquesa) 18%,transparent)}
+.lsheet .chips .chip{border:1.5px solid color-mix(in srgb,var(--turquesa) 40%,transparent);background:var(--card);color:var(--ink);border-radius:999px;padding:9px 13px;font-size:.86rem;font-weight:600}
+.lsheet .chips .chip[aria-pressed="true"]{background:var(--turquesa);border-color:var(--turquesa);color:#fff}
+.lsheet .ghost{border:1.5px solid color-mix(in srgb,var(--turquesa) 45%,transparent);background:var(--card);color:var(--turquesa);border-radius:999px;padding:9px 14px;font-size:.86rem;font-weight:600}
+.lsheet .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--bg-2);border-radius:14px;padding:4px;gap:4px}
+.lsheet .seg button{border:0;background:none;border-radius:11px;padding:9px 4px;font-weight:600;font-size:.86rem;color:var(--ink-2)}
+.lsheet .seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 0 0 1.5px var(--turquesa)}
+.lsheet .vq{display:flex;align-items:center;gap:4px}
+.lsheet .vq button{border-radius:50%;border:2px solid var(--turquesa);background:var(--card);color:var(--turquesa);font-weight:700;line-height:1;padding:0}
+.lsheet .vp{display:flex;align-items:center;gap:4px;font-weight:600;color:var(--ink-2)}
+.lsheet .krow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.lsheet .form .hintp{margin:0}
+.lsheet .clf .fl input,.lsheet .clf .fl select{padding:8px 6px;font-size:.95rem;border-radius:10px}
+.lsheet .clf .vq input{width:40px}
+.lsheet .clf .cltr select{width:auto}
+.local .note{font-size:.84rem;background:var(--coral-2);border-radius:12px;padding:10px 12px}
+.local .note.ok{background:var(--menta)}
+.lsheet .pri{font-size:.66rem;font-weight:700;text-transform:uppercase;border-radius:999px;padding:2px 8px;background:var(--bg-2)}
+
+/* Local: menú Cargar */
+.cgm{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cgm button{display:grid;gap:4px;align-content:start;text-align:left;background:var(--card);border:1.5px solid color-mix(in srgb,var(--turquesa) 40%,transparent);border-radius:16px;padding:14px;min-height:96px;color:var(--ink)}
+.cgm button:hover{border-color:var(--turquesa)}
+.cgm b{font-size:1rem;line-height:1.2;color:var(--turquesa)}
+.cgm small{font-size:.8rem;line-height:1.35;color:var(--ink-2)}
+.cgnew{display:flex;gap:8px}
+.cgurg{display:flex;align-items:center;gap:8px;font-weight:600;font-size:.9rem}
+.cgurg input{width:20px;height:20px;accent-color:var(--turquesa)}
+.cgvoz{font-size:1.15rem;line-height:1.5}
+.cgvz{display:grid;grid-template-columns:2fr 1fr;gap:6px;padding-bottom:12px;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 20%,transparent)}
+.cgvz .inp{width:100%;min-width:0;padding:9px 10px}
+
+/* Local: mochis hechos */
+.cgu{background:var(--card);border-radius:16px;padding:12px 14px;margin:10px 0}
+.cgu ul{list-style:none;margin:6px 0;padding:0}
+.cgu li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;padding:6px 0;border-bottom:1px solid color-mix(in srgb,var(--turquesa) 14%,transparent);font-size:.9rem}
+.cgu li>small{grid-column:1/-1;color:var(--ink-2);font-size:.78rem}
+.cgu li b small{font-weight:500;color:var(--ink-2)}
+.cgu li.no>small{color:#9b2c2c;font-weight:600}
+.cgu a,#cgPie a{color:var(--turquesa)}
+.cgya{display:block}
+.cgya .linkbtn{padding:0 4px;font-size:.82rem}
+
+/* Local: lista de compras */
+.agsub{margin-bottom:14px}
+.cglista{padding-bottom:110px}
+.cglista .agh .btn{margin-left:auto}
+.cglista #lcQ{flex:1;min-width:0;padding:10px 12px}
+.cgs{list-style:none;margin:0 0 12px;padding:4px 12px;background:var(--card);border-radius:16px;border:1.5px solid color-mix(in srgb,var(--turquesa) 30%,transparent)}
+.cgs li+li{border-top:1px solid color-mix(in srgb,var(--turquesa) 14%,transparent)}
+.cgs button{width:100%;border:0;background:none;text-align:left;display:grid;gap:1px;padding:10px 0;color:var(--ink)}
+.cgs button:disabled{opacity:.55}
+.cgs small{color:var(--ink-2);font-size:.8rem}
+.cgg{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:20px}
+.cgg h3{font-size:1.15rem}
+.cgg small{font-family:var(--texto);font-size:.8rem;color:var(--ink-2)}
+.cglista .agl{list-style:none;margin:0;padding:0}
+.cgver{margin-top:18px}
+.cgsel{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));width:min(640px,calc(100% - 24px));z-index:30;display:flex;align-items:center;gap:8px;background:var(--card);border:var(--line);border-radius:18px;padding:8px}
+.cgsel b{flex:1;font-size:.9rem;white-space:nowrap}
+.cgsel .btn{padding:10px 13px;font-size:.86rem;white-space:nowrap}
+.cgsel .x{margin:0;border:0;background:none;width:34px;height:38px}
+@media(max-width:430px){.cgsel{gap:5px;padding:7px}.cgsel b{font-size:.82rem}.cgsel .btn{padding:9px 9px;font-size:.78rem}.cgsel .x{width:26px;flex:none}}
+@media (max-width:560px){.cglista #lcQ{flex:1 0 100%}.cglista .agadd .btn{flex:1}}
